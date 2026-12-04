@@ -178,6 +178,61 @@ describe('Oberfläche (E2E)', { skip: !chromium && 'Playwright nicht installiert
     await p.close();
   });
 
+  test('Ergebnis: Zusammenfassung als Datei, Kopieren, Datensicherung und Wiederherstellung', async () => {
+    const { readFile, writeFile } = await import('node:fs/promises');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const p = await open('#start');
+    await p.check('input[data-path="agreed"]');
+    await p.goto(URL + '#ergebnis');
+    // Text-Datei
+    const [dl] = await Promise.all([p.waitForEvent('download'), p.click('#saveTxt')]);
+    assert.match(dl.suggestedFilename(), /^khai-thue-2025-tom-tat-\d{8}\.txt$/);
+    const txt = await readFile(await dl.path(), 'utf8');
+    assert.match(txt, /KHAI THUẾ ĐỨC – BẢN TÓM TẮT/);
+    assert.match(txt, /được HOÀN 2\.289 €/);
+    assert.match(txt, /ĐIỀN VÀO ELSTER/);
+    assert.match(txt, /\[Anlage Unterhalt/);
+    assert.match(txt, /Lohnsteuerbescheinigung/);
+    assert.doesNotMatch(txt, /<[a-z]/i); // kein HTML
+    assert.match(await p.textContent('#saveMsg'), /Đã tải file/);
+    // Kopieren (Fallback ohne Clipboard-API)
+    await p.click('#copy');
+    assert.match(await p.textContent('#saveMsg'), /sao chép/);
+    // Datensicherung
+    const [dj] = await Promise.all([p.waitForEvent('download'), p.click('#saveJson')]);
+    assert.match(dj.suggestedFilename(), /\.json$/);
+    const backup = JSON.parse(await readFile(await dj.path(), 'utf8'));
+    assert.equal(backup.app, 'khai-thue-duc');
+    assert.equal(backup.data.persons.A.z3, 42350);
+    // Daten löschen, dann aus Datei wiederherstellen
+    await p.click('#reset'); await p.click('#reset');
+    await p.waitForFunction(() => location.hash === '#start');
+    assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem('steuer-vn-v1')).persons.A.z3), undefined);
+    await p.setInputFiles('#jsonFile', await dj.path());
+    await p.waitForSelector('#toast.show');
+    assert.match(await p.textContent('#toast'), /Đã mở dữ liệu/);
+    assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem('steuer-vn-v1')).persons.A.z3), 42350);
+    // Falsche Datei wird abgelehnt, Daten bleiben
+    const bad = join(tmpdir(), 'kein-backup.json');
+    await writeFile(bad, '{"hello":1}');
+    await p.setInputFiles('#jsonFile', bad);
+    await p.waitForFunction(() => document.querySelector('#toast').classList.contains('bad'));
+    assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem('steuer-vn-v1')).persons.A.z3), 42350);
+    assert.deepEqual(p.errors, []);
+    await p.close();
+  });
+
+  test('Druckansicht: nur Ergebnis, ohne Menü und Buttons', async () => {
+    const p = await open('#start');
+    await p.check('input[data-path="agreed"]');
+    await p.goto(URL + '#ergebnis');
+    await p.emulateMedia({ media: 'print' });
+    for (const sel of ['#nav', '#sum', '.top', '.saveBox', '.gloss']) assert.equal(await p.isVisible(sel), false, sel);
+    assert.equal(await p.isVisible('.verdict'), true);
+    await p.close();
+  });
+
   test('Daten bleiben nach Neuladen erhalten (localStorage)', async () => {
     const p = await open('#lohn');
     await p.fill('#f-persons-A-z3', '50000');

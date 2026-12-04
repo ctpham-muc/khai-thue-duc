@@ -178,6 +178,7 @@ import { STEPS, LSTB, LAENDER } from './fields.js';
   function stepStart() {
     const yrs = YEARS.map((y) => [y, `${y} (khai trong ${y + 1})`]);
     return `
+      <div class="restore"><span>Đã lưu dữ liệu thành file từ trước?</span><button class="btn" id="openJson2">Mở file dữ liệu (.json)…</button></div>
       ${field({ t: 'select', num: 1, l: 'Năm thuế', de: 'Veranlagungsjahr', opts: yrs, hint: 'Năm bạn có thu nhập. Hồ sơ năm 2025 nộp trong năm 2026. Khai tự nguyện có thể nộp muộn tới 4 năm (năm 2025 → hạn 31/12/2029).', help: 'Nếu bắt buộc khai (ví dụ vợ chồng dùng Steuerklasse III/V, có ALG I/Elterngeld > 410 €), hạn chót là 31/7 năm sau. Quá hạn có thể bị phạt (Verspätungszuschlag).' }, 'year')}
       ${field({ t: 'select', l: 'Tình trạng hôn nhân', de: 'Familienstand', opts: [['0', 'Độc thân / ly hôn / goá'], ['1', 'Đã kết hôn – khai chung (Zusammenveranlagung)']], hint: 'Vợ chồng sống chung ở Đức thường khai chung để hưởng Splitting có lợi hơn.', help: 'Khai chung cần cả hai vợ chồng sống ở Đức. Nếu vợ/chồng sống ở Việt Nam thì thường KHÔNG được khai chung (§1a EStG chỉ áp dụng cho công dân EU/EWR) → chọn „Độc thân“; tiền gửi nuôi vợ/chồng có thể khai ở phần „Gửi tiền về Việt Nam“. Trường hợp đặc biệt nên hỏi Lohnsteuerhilfeverein.', elster: 'Hauptvordruck ESt 1 A – „Veranlagungsart“.' }, 'married')}
       ${!S.married ? field({ t: 'check', l: 'Tôi nuôi con một mình', de: 'alleinerziehend', hint: 'Sống một mình với con (không có người lớn khác trong nhà) và nhận Kindergeld → được trừ thêm 4.260 €.', elster: 'Anlage Kind – „Entlastungsbetrag für Alleinerziehende“.' }, 'alleinerziehend') : ''}
@@ -236,14 +237,81 @@ import { STEPS, LSTB, LAENDER } from './fields.js';
       <div class="actions"><button class="btn" id="showres">Vẫn xem kết quả tạm tính</button></div>`;
   }
 
-  function stepErgebnis(r) {
+  // ---------- Bản tóm tắt dạng văn bản (lưu file / chia sẻ / sao chép) ----------
+  const plain = (h) => String(h).replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+  const stamp = (d = new Date()) => `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}.${d.getFullYear()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  const ymd = (d = new Date()) => `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+  function summaryText(r = compute(S)) {
+    const { pflicht, warn, map } = resultData(r);
+    const W = 64;
+    const row = (a, b) => { a = String(a); b = String(b); const dots = Math.max(2, W - a.length - b.length); return `${a} ${'.'.repeat(dots - 2)} ${b}`; };
+    const head = (t) => `\n${t.toUpperCase()}\n${'─'.repeat(Math.min(W, t.length + 4))}`;
     const stat = STEPS.filter((s) => s.id !== 'ergebnis').map((st) => ({ st, ...statusOf(st) }));
-    const req = stat.filter((p) => p.missing.length);
-    const opt = stat.filter((p) => p.st.optional && p.status === 'empty');
-    if ((req.length || opt.length) && !ui.forceResult) return checkView(req, opt);
-    const provisional = req.length || opt.length;
+    const miss = stat.filter((p) => p.missing.length).map((p) => p.st.title);
+    const notConfirmed = stat.filter((p) => p.st.optional && p.status === 'empty').map((p) => p.st.title);
     const good = r.refund >= 0;
-    const y = r.year;
+    const out = [
+      'KHAI THUẾ ĐỨC – BẢN TÓM TẮT ƯỚC TÍNH',
+      `Năm thuế: ${r.year} · Tạo lúc: ${stamp()}`,
+      'Chỉ để tham khảo – không phải tư vấn thuế, không có giá trị pháp lý.',
+      '═'.repeat(W),
+      `KẾT QUẢ: ${good ? 'có thể được HOÀN' : 'có thể phải NỘP THÊM'} ${fmt(Math.abs(r.refund))}`,
+      `Thuế thực tế ${fmt(r.tax.total)} · Đã nộp qua lương ${fmt(r.paid.total)}`,
+    ];
+    if (miss.length || notConfirmed.length) out.push(`⚠ Kết quả tạm tính.${miss.length ? ' Còn thiếu thông tin: ' + miss.join(', ') + '.' : ''}${notConfirmed.length ? ' Chưa xác nhận: ' + notConfirmed.join(', ') + '.' : ''}`);
+    out.push(head('Thông tin chung'),
+      `Tình trạng: ${S.married ? 'Đã kết hôn – khai chung (Zusammenveranlagung)' : 'Độc thân / khai riêng'}`,
+      `Bang: ${(LAENDER.find(([k]) => k === S.land) || ['', S.land])[1]}`,
+      `Thành viên nhà thờ: ${(S.married ? ['A', 'B'] : ['A']).map((id) => `${S.married ? pname(id) + ': ' : ''}${S.church?.[id] ? 'có' : 'không'}`).join(', ')}`);
+    if (S.kids.length) out.push(`Số con: ${S.kids.length}`);
+    out.push(head('Cách tính từng bước'));
+    for (const st of r.steps) { out.push(row(st.label, fmt(st.value))); if (st.note) out.push(`   (${st.note})`); }
+    out.push(row('Thuế thu nhập (Einkommensteuer)', fmt(r.tax.est)), row('Thuế đoàn kết (Soli)', eur2.format(r.tax.soli) + ' €'),
+      row('Thuế nhà thờ (Kirchensteuer)', eur2.format(r.tax.kist) + ' €'), row('Tổng thuế phải chịu', fmt(r.tax.total)),
+      row('Đã bị trừ qua lương' + (r.paid.voraus ? ' + tạm nộp' : ''), fmt(r.paid.total)),
+      row(good ? 'ĐƯỢC HOÀN (Erstattung)' : 'PHẢI NỘP THÊM (Nachzahlung)', fmt(Math.abs(r.refund))));
+    out.push(head('Điền vào ELSTER'));
+    if (!map.size) out.push('Chưa có số liệu.');
+    for (const [k, rows] of map) { out.push(`[${k}]`); for (const [a, b, c] of rows) out.push('  ' + row(a + (b ? ` (${b})` : ''), c).slice(0, W + 30)); }
+    if (warn.length) { out.push(head('Cần kiểm tra')); warn.forEach((w) => out.push('• ' + plain(w))); }
+    out.push(head('Hạn nộp'), pflicht ? `Có thể bạn BẮT BUỘC khai thuế. Hạn tự khai: 31.07.${r.year + 1}.` : `Nếu không bắt buộc, có thể khai tự nguyện đến 31.12.${r.year + 4}.`);
+    out.push(head('Giấy tờ nên giữ lại'), ...STEPS.filter((st) => st.docs).flatMap((st) => st.docs.map((d) => '• ' + d)));
+    out.push('', '─'.repeat(W), 'Tạo bởi „Khai thuế Đức“ – https://ctpham-muc.github.io/khai-thue-duc/',
+      'Kết quả là ước tính, đã đơn giản hoá nhiều quy định. Trường hợp phức tạp hãy hỏi Steuerberater hoặc Lohnsteuerhilfeverein.');
+    return out.join('\n').replace(/[\u00a0\u202f]/g, ' ');
+  }
+
+  // Lưu file: trên điện thoại mở bảng Chia sẻ (Lưu vào Tệp, Zalo, email…), trên máy tính tải về.
+  function downloadBlob(blob, name) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  }
+  async function saveFile(text, name, type, preferShare) {
+    const blob = new Blob([text], { type });
+    const file = typeof File === 'function' ? new File([blob], name, { type }) : null;
+    if (preferShare && file && navigator.canShare?.({ files: [file] })) {
+      try { await navigator.share({ files: [file], title: name }); return 'shared'; } catch (e) { if (e?.name === 'AbortError') return 'aborted'; }
+    }
+    downloadBlob(blob, name);
+    return 'downloaded';
+  }
+  const isPhone = () => matchMedia('(pointer: coarse)').matches;
+  async function copyText(txt) {
+    try { await navigator.clipboard.writeText(txt); return true; } catch { /* file:// hoặc trình duyệt cũ */ }
+    const ta = document.createElement('textarea');
+    ta.value = txt; ta.setAttribute('readonly', ''); ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
+    document.body.appendChild(ta); ta.select();
+    let ok = false; try { ok = document.execCommand('copy'); } catch { ok = false; }
+    ta.remove(); return ok;
+  }
+  let toastT;
+  const toast = (msg, bad) => { const el = $('#toast'); if (!el) return; el.textContent = msg; el.className = 'show' + (bad ? ' bad' : ''); clearTimeout(toastT); toastT = setTimeout(() => { el.className = ''; }, 5000); };
+  const flash = (msg, bad) => { const m = $('#saveMsg'); if (m) { m.textContent = msg; m.classList.toggle('bad', !!bad); } else toast(msg, bad); };
+
+  // Dữ liệu dùng chung cho trang kết quả và file tóm tắt
+  function resultData(r) {
     const pflicht = (S.married && S.persons.B?.z3 > 0) || r.lohnersatz > 410 || (S.misc.gewerbe || 0) !== 0;
     const warn = [];
     for (const id of S.married ? ['A', 'B'] : ['A']) {
@@ -269,6 +337,18 @@ import { STEPS, LSTB, LAENDER } from './fields.js';
     S.kids.forEach((k, i) => map.set(`Anlage Kind – ${k.name || 'con ' + (i + 1)}`, [['Năm sinh', 'Geburtsdatum', k.geburtsjahr || '–'], ['Kindergeld (tháng)', 'Kindergeld', k.monate || 12], ['Chi phí gửi trẻ', 'Kinderbetreuungskosten', eur2.format(k.betreuung || 0) + ' €']]));
     S.recips.forEach((x, i) => map.set(`Anlage Unterhalt – ${x.name || 'người nhận ' + (i + 1)}`, [['Tiền đã gửi', 'Unterhaltsleistungen', eur2.format(x.betrag || 0) + ' €'], ['Số tháng', 'Zeitraum', x.monate || 12], ['Thu nhập riêng', 'eigene Einkünfte', eur2.format(x.eigenEinkommen || 0) + ' €'], ['Có thể được trừ', '', fmt(r.unterhalt.recipDetail[i]?.ded || 0)]]));
 
+    return { pflicht, warn, map };
+  }
+
+  function stepErgebnis(r) {
+    const stat = STEPS.filter((s) => s.id !== 'ergebnis').map((st) => ({ st, ...statusOf(st) }));
+    const req = stat.filter((p) => p.missing.length);
+    const opt = stat.filter((p) => p.st.optional && p.status === 'empty');
+    if ((req.length || opt.length) && !ui.forceResult) return checkView(req, opt);
+    const provisional = req.length || opt.length;
+    const good = r.refund >= 0;
+    const y = r.year;
+    const { pflicht, warn, map } = resultData(r);
     return `${provisional ? `<div class="missBox"><b>Kết quả tạm tính</b> – còn ${req.length ? `thiếu thông tin ở: ${req.map((p) => esc(p.st.title)).join(', ')}` : ''}${req.length && opt.length ? '; ' : ''}${opt.length ? `chưa xác nhận: ${opt.map((p) => esc(p.st.title)).join(', ')}` : ''}. <a href="#ergebnis" id="recheck">Kiểm tra lại</a></div>` : ''}
       <div class="verdict ${good ? 'pos' : 'neg'}">
         <p>Ước tính năm ${y}: bạn ${good ? 'có thể được hoàn' : 'có thể phải nộp thêm'}</p>
@@ -289,7 +369,19 @@ import { STEPS, LSTB, LAENDER } from './fields.js';
       <div class="map">${[...map].map(([k, rows]) => `<div class="mapC"><h4>${esc(k)}</h4><div class="scroll"><table><tbody>${rows.map(([a, b, c]) => `<tr><td>${esc(a)}${b ? `<small>${esc(b)}</small>` : ''}</td><td class="num">${esc(c)}</td></tr>`).join('')}</tbody></table></div></div>`).join('') || '<p class="empty">Chưa có số liệu.</p>'}</div>
       <h3 class="sub">Giấy tờ nên giữ lại</h3>
       <ul class="docsAll">${STEPS.filter((st) => st.docs).flatMap((st) => st.docs.map((d) => `<li>${esc(d)}</li>`)).join('')}</ul>
-      <div class="actions"><button class="primary" id="copy">Sao chép bản tóm tắt</button><span id="copyMsg" class="small" aria-live="polite"></span></div>
+      <section class="saveBox" aria-labelledby="saveT">
+        <h3 class="sub" id="saveT">Lưu & chia sẻ kết quả</h3>
+        <div class="saveGrid">
+          <button class="saveBtn primary" id="saveTxt"><b>${isPhone() ? 'Lưu / gửi file tóm tắt' : 'Tải file tóm tắt (.txt)'}</b><small>Kết quả, cách tính, số cần điền vào ELSTER, giấy tờ cần giữ</small></button>
+          <button class="saveBtn" id="printPdf"><b>In / lưu PDF</b><small>Chọn „Lưu dưới dạng PDF“ trong hộp thoại in</small></button>
+          <button class="saveBtn" id="copy"><b>Sao chép văn bản</b><small>Dán vào Zalo, email, ghi chú…</small></button>
+        </div>
+        <p id="saveMsg" class="saveMsg" role="status" aria-live="polite"></p>
+        <div class="backup"><b>Sao lưu dữ liệu đã nhập</b>
+          <p>Dữ liệu chỉ nằm trong trình duyệt này. Lưu thành file để mở lại trên máy khác, sau khi xoá trình duyệt, hoặc dùng làm mẫu cho năm sau.</p>
+          <div class="actions"><button class="btn" id="saveJson">Lưu file dữ liệu (.json)</button><button class="btn" id="openJson">Mở file dữ liệu…</button></div>
+        </div>
+      </section>
       <p class="disc">Kết quả là ước tính, đã đơn giản hoá nhiều quy định (Opfergrenze, Gewerbesteuer-Anrechnung, Riester, thu nhập nước ngoài…). Số liệu luật năm ${y} cần được đối chiếu với nguồn của Bundesministerium der Finanzen. Trường hợp phức tạp hãy hỏi Steuerberater hoặc Lohnsteuerhilfeverein.</p>`;
   }
 
@@ -438,6 +530,26 @@ import { STEPS, LSTB, LAENDER } from './fields.js';
     if (inp) { inp.focus(); inp.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
   });
   document.addEventListener('submit', (e) => e.preventDefault());
+  // Mở lại file dữ liệu (.json) đã lưu
+  $('#jsonFile')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const j = JSON.parse(await file.text());
+      const d = j && j.app === 'khai-thue-duc' ? j.data : null;
+      if (!d || typeof d !== 'object' || typeof d.persons !== 'object') throw new Error('format');
+      const b = blank();
+      const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+      const arr = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : []);
+      S = { ...b, ...d, persons: { A: obj(d.persons.A), B: obj(d.persons.B) }, church: obj(d.church), misc: obj(d.misc), na: obj(d.na),
+        kids: arr(d.kids), recips: arr(d.recips), married: !!d.married, agreed: !!d.agreed, sample: false };
+      if (!PARAMS[S.year]) S.year = b.year;
+      save(); ui.forceResult = false;
+      location.hash = '#start'; renderStep(); window.scrollTo(0, 0);
+      toast(`Đã mở dữ liệu từ „${file.name}“.`);
+    } catch { toast('File này không phải file dữ liệu của „Khai thuế Đức“.', true); }
+  });
   document.addEventListener('click', (e) => {
     const a = e.target.closest('a[data-fix], #recheck');
     if (!a) return;
@@ -459,12 +571,21 @@ import { STEPS, LSTB, LAENDER } from './fields.js';
       return;
     }
     if (t.id === 'example') { S = example(); save(); renderStep(); return; }
-    if (t.id === 'copy') {
-      const r = compute(S);
-      const txt = [`Ước tính thuế ${r.year} (tham khảo)`, ...r.steps.map((s) => `${s.label}: ${fmt(s.value)}`),
-        `Tổng thuế: ${fmt(r.tax.total)}`, `Đã nộp: ${fmt(r.paid.total)}`, `${r.refund >= 0 ? 'Được hoàn' : 'Nộp thêm'}: ${fmt(Math.abs(r.refund))}`].join('\n');
-      try { await navigator.clipboard.writeText(txt); $('#copyMsg').textContent = 'Đã sao chép.'; } catch { $('#copyMsg').textContent = 'Trình duyệt không cho phép sao chép.'; }
+    const btn = t.closest('button');
+    if (btn?.id === 'copy') { flash(await copyText(summaryText()) ? 'Đã sao chép – dán vào nơi bạn muốn.' : 'Trình duyệt không cho phép sao chép. Hãy dùng „Tải file tóm tắt“.', false); return; }
+    if (btn?.id === 'saveTxt') {
+      const res = await saveFile('\ufeff' + summaryText(), `khai-thue-${S.year}-tom-tat-${ymd()}.txt`, 'text/plain;charset=utf-8', isPhone());
+      if (res !== 'aborted') flash(res === 'shared' ? 'Đã mở bảng chia sẻ – chọn „Lưu vào Tệp“, Zalo hoặc email.' : 'Đã tải file về (thư mục Tải về / Downloads).');
+      return;
     }
+    if (btn?.id === 'printPdf') { window.print(); return; }
+    if (btn?.id === 'saveJson' || btn?.id === 'saveJson2') {
+      const data = JSON.stringify({ app: 'khai-thue-duc', version: 1, saved: new Date().toISOString(), data: S }, null, 2);
+      const res = await saveFile(data, `khai-thue-${S.year}-du-lieu-${ymd()}.json`, 'application/json', isPhone());
+      if (res !== 'aborted') flash('Đã lưu file dữ liệu. Giữ file này cẩn thận – trong đó có số liệu thuế của bạn.');
+      return;
+    }
+    if (btn?.id === 'openJson' || btn?.id === 'openJson2') { $('#jsonFile').click(); return; }
   });
 
   const route = () => {

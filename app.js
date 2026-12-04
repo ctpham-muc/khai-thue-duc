@@ -1,0 +1,458 @@
+import { compute, YEARS, PARAMS } from './engine.js';
+import { STEPS, LSTB, LAENDER } from './fields.js';
+
+{
+  const $ = (s) => document.querySelector(s);
+  const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const eur = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
+  const eur2 = new Intl.NumberFormat('de-DE', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+  const fmt = (v) => eur.format(Math.round(v) || 0);
+  const KEY = 'steuer-vn-v1';
+  const ICON = {
+    start: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="11" r="2"/><path d="M14 10h4M14 14h4M6 16.5c.6-1.3 1.7-2 3-2s2.4.7 3 2"/>',
+    lohn: '<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="3"/><path d="M6 12h.01M18 12h.01"/>',
+    wk: '<rect x="5" y="3" width="14" height="14" rx="3"/><path d="M5 10h14M9 21l1.5-4M15 21l-1.5-4M8.5 13.5h.01M15.5 13.5h.01"/>',
+    vorsorge: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/>',
+    kinder: '<circle cx="12" cy="5.5" r="2.5"/><path d="M12 8v7M7.5 11h9M12 15l-3 6M12 15l3 6"/>',
+    unterhalt: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><path d="M12 18s-3-1.8-3-3.7a1.6 1.6 0 0 1 3-.8 1.6 1.6 0 0 1 3 .8c0 1.9-3 3.7-3 3.7z"/>',
+    haushalt: '<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>',
+    andere: '<ellipse cx="9" cy="7" rx="6" ry="3"/><path d="M3 7v5c0 1.7 2.7 3 6 3s6-1.3 6-3V7M15 11.6c3.3 0 6 1.3 6 3v3.4c0 1.7-2.7 3-6 3-2 0-3.8-.5-4.9-1.3"/>',
+    ergebnis: '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M9 13l2 2 4-4"/>',
+  };
+  const icon = (id) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${ICON[id] || ''}</svg>`;
+
+  // "1.234,56" hoặc "1234.56" → số
+  const parseNum = (str) => {
+    let t = String(str).trim().replace(/\s|€/g, '');
+    if (!t) return '';
+    if (t.includes(',')) t = t.replace(/\./g, '').replace(',', '.');
+    else if (/^\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, '');
+    const x = Number(t);
+    return Number.isFinite(x) ? x : '';
+  };
+  const show = (v) => (v === '' || v == null ? '' : eur2.format(v));
+
+  const blank = () => ({ year: 2025, married: false, land: 'NW', church: {}, alleinerziehend: false,
+    persons: { A: { konto: true }, B: {} }, kids: [], recips: [], misc: {}, na: {}, agreed: false, sample: false });
+
+  const example = () => ({ ...blank(), sample: true, married: true, land: 'NW', na: { andere: true },
+    persons: {
+      A: { name: 'Anh', z3: 42350, z4: 3310, z5: 0, z6: 0, z22: 3938.55, z23: 3938.55, z25: 3705, z26: 762, z27: 550.55, tage: 215, km: 18, arbeitsmittel: 450, konto: true, versicherungen: 95 },
+      B: { name: 'Lan', z3: 18600, z4: 2455, z5: 0, z6: 0, z22: 1729.8, z23: 1729.8, z25: 1628, z26: 335, z27: 241.8, tage: 180, km: 6, homeTage: 0, konto: true },
+    },
+    kids: [{ name: 'Minh', geburtsjahr: 2019, monate: 12, betreuung: 1800 }],
+    recips: [{ name: 'Mẹ (Hải Phòng)', betrag: 3600, monate: 12, faktor: 0.5, eigenEinkommen: 0 }],
+    misc: { krankheit: 600, haushalt: 280, spenden: 150 },
+  });
+
+  let S;
+  try { S = JSON.parse(localStorage.getItem(KEY)); } catch { S = null; }
+  S = S || window.claude?.hot?.data?.S || example();
+  const ui = { step: 'start', person: 'A' };
+
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} };
+  window.claude?.hot?.snapshot?.(() => ({ S }));
+
+  const get = (path) => path.split('.').reduce((o, k) => (o == null ? undefined : o[k]), S);
+  const set = (path, val) => {
+    const ks = path.split('.'); let o = S;
+    ks.slice(0, -1).forEach((k) => { if (o[k] == null) o[k] = {}; o = o[k]; });
+    o[ks[ks.length - 1]] = val;
+  };
+
+  const pname = (id) => (S.persons[id]?.name || (id === 'A' ? 'Người 1' : 'Người 2'));
+
+  // Trích đoạn Lohnsteuerbescheinigung: dòng trước – dòng đang nhập – dòng sau
+  function peek(line, path) {
+    const i = LSTB.findIndex(([n]) => n === line);
+    if (i < 0) return '';
+    const base = path.slice(0, path.lastIndexOf('.') + 1);
+    const rows = LSTB.slice(Math.max(0, i - 1), i + 2).map(([n, t]) => {
+      const val = show(get(base + 'z' + n.replace('a', ''))) || '–';
+      return `<div class="pk ${n === line ? 'cur' : ''}"><span>${n}.</span><span>${esc(t)}</span><span class="lv">${esc(val)}</span></div>`;
+    }).join('');
+    return `<div class="lpeek" aria-hidden="true"><p class="pkT">Lohnsteuerbescheinigung ${S.year} – số cần nhập nằm ở dòng <b>${line}</b>:</p>${rows}</div>`;
+  }
+
+  // ---------- Danh sách ô của con / người nhận chu cấp ----------
+  function KID_FIELDS() {
+    const p = PARAMS[S.year];
+    const kidFields = [
+      { t: 'text', id: 'name', l: 'Tên con', ex: 'Minh' },
+      { id: 'geburtsjahr', req: 1, plain: 1, l: 'Năm sinh', de: 'Geburtsjahr', unit: '', ex: '2019', hint: 'Con dưới 18 tuổi, hoặc 18–25 tuổi đang đi học/học nghề.' },
+      { id: 'monate', req: 1, l: 'Số tháng nhận Kindergeld trong năm', de: 'Monate', unit: 'tháng', ex: '12', hint: `Con sinh trong năm: tính cả tháng sinh. Kindergeld ${S.year}: ${p.kindergeld} €/tháng.` },
+      { id: 'betreuung', l: 'Chi phí gửi trẻ', de: 'Kinderbetreuungskosten', ex: '1.800', hint: 'Kita, Tagesmutter, Hort – con dưới 14 tuổi. KHÔNG gồm tiền ăn trưa.', help: `Được trừ 80%, tối đa ${p.betreuungMax} €/con. Phải chuyển khoản. Phần chủ lao động trợ cấp miễn thuế phải trừ ra.`, elster: 'Anlage Kind – „Kinderbetreuungskosten“.' },
+    ];
+    if (!S.married) kidFields.push({ t: 'check', id: 'voll', l: 'Tôi nhận toàn bộ khoản miễn thuế', de: 'Übertragung des Kinderfreibetrags', hint: 'Khi bố/mẹ kia không đóng tiền nuôi con hoặc đã chuyển phần của họ cho bạn.' });
+    return kidFields;
+  }
+  function RECIP_FIELDS() {
+    const p = PARAMS[S.year];
+    return [
+      { t: 'text', req: 1, id: 'name', l: 'Người nhận & quan hệ', ex: 'Mẹ – Nguyễn Thị Hoa', hint: 'Chỉ người bạn có nghĩa vụ nuôi dưỡng theo luật Đức: cha mẹ, ông bà, con, cháu, vợ/chồng (khi không khai chung). Anh chị em, cô dì chú bác KHÔNG được.' },
+      { id: 'betrag', req: 1, l: 'Tổng tiền đã gửi trong năm', de: 'Unterhaltsleistungen', ex: '3.600', hint: 'Cộng các lần chuyển có chứng từ. Nên chuyển đều (ví dụ mỗi quý), không dồn một lần cuối năm.', help: 'Gửi nhiều người trong cùng một nhà thì chia đều cho từng người.', elster: 'Anlage Unterhalt – „Unterhaltsleistungen“.' },
+      { id: 'monate', req: 1, l: 'Số tháng được tính', de: 'Unterstützungszeitraum', unit: 'tháng', ex: '12', hint: 'Tính từ tháng của lần chuyển ĐẦU TIÊN tới tháng 12. Chuyển lần đầu vào tháng 10 → chỉ 3 tháng.', help: 'Tiền gửi không được tính lùi cho các tháng trước khi chuyển. Đây là lỗi phổ biến nhất.' },
+      { id: 'eigenEinkommen', l: 'Thu nhập riêng của người nhận', de: 'eigene Einkünfte und Bezüge', ex: '0', hint: 'Lương hưu, tiền cho thuê… tính ra €/năm. Phần trên 624 € (đã điều chỉnh theo nhóm nước) làm giảm mức được trừ.' },
+      { t: 'select', num: 1, id: 'faktor', def: '0.5', l: 'Nhóm quốc gia', de: 'Ländergruppeneinteilung', opts: [['1', 'Nhóm 1 – 100%'], ['0.75', 'Nhóm 2 – 75%'], ['0.5', 'Nhóm 3 – 50% (mặc định – hãy tự kiểm tra nhóm của Việt Nam)'], ['0.25', 'Nhóm 4 – 25%']], hint: `Mức trần ${p.unterhaltMax} € được nhân với tỉ lệ của nước người nhận sống. Kiểm tra lại BMF-Schreiben „Ländergruppeneinteilung“.` },
+    ];
+  }
+
+  // ---------- Trạng thái từng bước: done / partial / empty ----------
+  const filled = (v) => v !== '' && v != null && !(typeof v === 'number' && Number.isNaN(v));
+  function statusOf(st) {
+    const ids = S.married ? ['A', 'B'] : ['A'];
+    const missing = [];
+    let has = false;
+    const chk = (f, path, who) => {
+      if (f.t === 'check' || f.t === 'select') return;
+      if (filled(get(path))) has = true;
+      else if (f.req || (f.pair && filled(get(path.replace(/[^.]+$/, f.pair))))) missing.push({ label: f.l + (who ? ` – ${who}` : ''), path });
+    };
+    if (st.id === 'start') { has = true; if (!S.agreed) missing.push({ label: 'Xác nhận lưu ý pháp lý (ô cuối trang)', path: 'agreed' }); }
+    if (st.person && st.fields) ids.forEach((id) => st.fields.forEach((f) => chk(f, `persons.${id}.${f.id}`, S.married ? pname(id) : '')));
+    (st.shared || []).forEach((f) => chk(f, `misc.${f.id}`));
+    if (st.id === 'kinder') S.kids.forEach((k, i) => { has = true; KID_FIELDS().forEach((f) => chk(f, `kids.${i}.${f.id}`, k.name || `con thứ ${i + 1}`)); });
+    if (st.id === 'unterhalt') S.recips.forEach((r, i) => { has = true; RECIP_FIELDS().forEach((f) => chk(f, `recips.${i}.${f.id}`, r.name || `người nhận ${i + 1}`)); });
+    let status;
+    if (missing.length) status = has ? 'partial' : 'empty';
+    else status = has || (st.optional && S.na?.[st.id]) ? 'done' : 'empty';
+    return { status, missing, has };
+  }
+  const statusMap = () => Object.fromEntries(STEPS.filter((s) => s.id !== 'ergebnis').map((s) => [s.id, statusOf(s)]));
+  let markMissing = false;
+
+  // ---------- Field rendering ----------
+  function field(f, path) {
+    const id = 'f-' + path.replace(/\./g, '-');
+    const v = get(path);
+    const pairPath = f.pair ? path.replace(/[^.]+$/, f.pair) : '';
+    const req = f.req || (f.pair && filled(get(pairPath)));
+    const star = f.pair
+      ? `<span class="req" data-req-for="${path}" title="Bắt buộc" aria-label="bắt buộc" ${req ? '' : 'hidden'}>*</span>`
+      : req ? '<span class="req" title="Bắt buộc" aria-label="bắt buộc">*</span>' : '';
+    const pairNote = f.pair ? `<span class="pairNote" data-req-for="${path}" ${req ? '' : 'hidden'}>bắt buộc vì bạn đã điền ${esc(f.pairL)}</span>` : '';
+    const miss = req && markMissing && !filled(v);
+    const more = f.help || f.ex || f.elster;
+    const line = f.line ? `<span class="line">Dòng ${f.line}</span>` : '';
+    let input;
+    if (f.t === 'check') {
+      input = `<label class="check"><input type="checkbox" id="${id}" data-path="${path}" ${v ? 'checked' : ''}><span>${esc(f.l)} <span class="de">${esc(f.de)}</span></span></label>`;
+    } else if (f.t === 'text') {
+      input = `<label class="lab" for="${id}">${star}${esc(f.l)} <span class="de">${esc(f.de || '')}</span>${miss ? '<span class="missTag">Chưa điền</span>' : ''}</label>
+        <div class="in"><input id="${id}" type="text" data-path="${path}" value="${esc(v)}" placeholder="${esc(f.ex || '')}"></div>`;
+    } else if (f.t === 'select') {
+      input = `<label class="lab" for="${id}">${esc(f.l)} <span class="de">${esc(f.de || '')}</span></label>
+        <div class="in"><select id="${id}" data-path="${path}" ${f.num ? 'data-num="1"' : ''}>${f.opts.map(([k, t]) => `<option value="${k}" ${String(v === true ? 1 : v === false ? 0 : v ?? f.def) === String(k) ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></div>`;
+    } else {
+      input = `<label class="lab" for="${id}">${star}${esc(f.l)} <span class="de">${esc(f.de || '')}</span>${line}${pairNote}${miss ? '<span class="missTag">Chưa điền</span>' : ''}</label>
+        <div class="in"><input id="${id}" type="text" inputmode="decimal" autocomplete="off" data-path="${path}" ${pairPath ? `data-pair="${pairPath}"` : ''} data-num="1" data-line="${f.line || ''}" ${f.plain ? 'data-plain="1"' : ''} value="${esc(f.plain ? (v ?? '') : show(v))}" placeholder="VD: ${esc(f.ex || '0')}">${f.unit === '' ? '' : `<span class="u">${esc(f.unit || '€')}</span>`}</div>${f.line ? peek(f.line, path) : ''}`;
+    }
+    return `<div class="f${miss ? ' miss' : ''}">${input}
+      ${f.hint ? `<p class="hint"><b>Tìm ở đâu:</b> ${esc(f.hint)}</p>` : ''}
+      ${more ? `<details class="more"><summary>Giải thích thêm & nơi điền trong ELSTER</summary>
+        ${f.help ? `<p>${esc(f.help)}</p>` : ''}
+        ${f.ex ? `<p><b>Ví dụ:</b> ${esc(f.ex)} ${f.unit && f.unit !== '€' ? esc(f.unit) : f.t ? '' : '€'}</p>` : ''}
+        ${f.elster ? `<p class="el"><b>Điền vào:</b> ${esc(f.elster)}</p>` : ''}</details>` : ''}
+    </div>`;
+  }
+
+  const personTabs = () => !S.married ? '' : `<div class="tabs" role="tablist">${['A', 'B'].map((id) =>
+    `<button role="tab" data-person="${id}" aria-selected="${ui.person === id}">${esc(pname(id))}</button>`).join('')}</div>`;
+
+  const docsBox = (st) => st.docs ? `<div class="docs"><b>Chuẩn bị giấy tờ</b><ul>${st.docs.map((d) => `<li>${esc(d)}</li>`).join('')}</ul></div>` : '';
+
+  function stepStart() {
+    const yrs = YEARS.map((y) => [y, `${y} (khai trong ${y + 1})`]);
+    return `
+      ${field({ t: 'select', num: 1, l: 'Năm thuế', de: 'Veranlagungsjahr', opts: yrs, hint: 'Năm bạn có thu nhập. Hồ sơ năm 2025 nộp trong năm 2026. Khai tự nguyện có thể nộp muộn tới 4 năm (năm 2025 → hạn 31/12/2029).', help: 'Nếu bắt buộc khai (ví dụ vợ chồng dùng Steuerklasse III/V, có ALG I/Elterngeld > 410 €), hạn chót là 31/7 năm sau. Quá hạn có thể bị phạt (Verspätungszuschlag).' }, 'year')}
+      ${field({ t: 'select', l: 'Tình trạng hôn nhân', de: 'Familienstand', opts: [['0', 'Độc thân / ly hôn / goá'], ['1', 'Đã kết hôn – khai chung (Zusammenveranlagung)']], hint: 'Vợ chồng sống chung ở Đức thường khai chung để hưởng Splitting có lợi hơn.', help: 'Khai chung cần cả hai vợ chồng sống ở Đức. Nếu vợ/chồng sống ở Việt Nam thì thường KHÔNG được khai chung (§1a EStG chỉ áp dụng cho công dân EU/EWR) → chọn „Độc thân“; tiền gửi nuôi vợ/chồng có thể khai ở phần „Gửi tiền về Việt Nam“. Trường hợp đặc biệt nên hỏi Lohnsteuerhilfeverein.', elster: 'Hauptvordruck ESt 1 A – „Veranlagungsart“.' }, 'married')}
+      ${!S.married ? field({ t: 'check', l: 'Tôi nuôi con một mình', de: 'alleinerziehend', hint: 'Sống một mình với con (không có người lớn khác trong nhà) và nhận Kindergeld → được trừ thêm 4.260 €.', elster: 'Anlage Kind – „Entlastungsbetrag für Alleinerziehende“.' }, 'alleinerziehend') : ''}
+      ${field({ t: 'select', l: 'Bang nơi bạn sống', de: 'Bundesland', opts: LAENDER, hint: 'Dùng để tính thuế nhà thờ (8% ở Bayern, Baden-Württemberg; 9% các bang khác).' }, 'land')}
+      ${field({ t: 'check', l: `${S.married ? pname('A') + ' là' : 'Tôi là'} thành viên nhà thờ (Công giáo / Tin lành)`, de: 'Kirchensteuerpflicht', hint: 'Xem phiếu lương: mục „KiSt“ hoặc „Konfession“ có ghi rk/ev hay „--“.' }, 'church.A')}
+      ${S.married ? field({ t: 'check', l: `${pname('B')} là thành viên nhà thờ`, de: 'Kirchensteuerpflicht' }, 'church.B') : ''}
+      ${S.married ? `<div class="row2">${field({ t: 'text', l: 'Tên gọi người 1', ex: 'Anh' }, 'persons.A.name')}${field({ t: 'text', l: 'Tên gọi người 2', ex: 'Lan' }, 'persons.B.name')}</div>` : ''}
+      <label class="agree"><input type="checkbox" data-path="agreed" ${S.agreed ? 'checked' : ''}>
+        <span>Tôi hiểu đây chỉ là <b>công cụ tham khảo</b>. Kết quả không phải tư vấn thuế và không thay thế Steuerberater hoặc Lohnsteuerhilfeverein.</span></label>`;
+  }
+
+  function stepFields(st) {
+    let html = '';
+    if (st.person && st.fields) {
+      html += personTabs();
+      const body = st.fields.map((f) => field(f, `persons.${ui.person}.${f.id}`)).join('');
+      html += st.id === 'lohn'
+        ? `<div class="lohn"><div>${body}</div><aside class="lstb" aria-label="Mẫu Lohnsteuerbescheinigung"><p class="lstbT">Ausdruck der elektronischen Lohnsteuerbescheinigung ${S.year}</p>${LSTB.map(([n, t]) => `<div class="lr" data-l="${n}"><span>${n}.</span><span>${esc(t)}</span><span class="lv">${esc(show(get(`persons.${ui.person}.z${n.replace('a', '')}`)) || '–')}</span></div>`).join('')}<p class="lstbN">Hình minh hoạ – ô đang nhập được tô sáng.</p></aside></div>`
+        : body;
+    }
+    if (st.shared) html += `${st.person ? '<h3 class="sub">Chung cho cả hộ</h3>' : ''}${st.shared.map((f) => field(f, `misc.${f.id}`)).join('')}`;
+    if (st.id === 'andere') html += `<div class="note"><b>Lãi tiết kiệm, cổ tức, ETF (Kapitalerträge):</b> ngân hàng Đức đã tự trừ 25% Abgeltungsteuer. Chỉ cần khai Anlage KAP nếu chưa nộp Freistellungsauftrag (miễn ${PARAMS[S.year].sparer} €/người) hoặc có lãi từ tài khoản ở Việt Nam / sàn nước ngoài.</div>`;
+    return html;
+  }
+
+  function stepKinder() {
+    const p = PARAMS[S.year];
+    const kidFields = KID_FIELDS();
+    return `<div class="list">${S.kids.map((k, i) => `<div class="card"><div class="cardH"><b>Con thứ ${i + 1}</b><button class="ghost" data-del="kids.${i}">Xoá</button></div>
+      ${kidFields.map((f) => field(f, `kids.${i}.${f.id}`)).join('')}</div>`).join('') || '<p class="empty">Chưa có con nào. Bỏ qua bước này nếu không có con.</p>'}</div>
+      <button class="add" data-add="kids">+ Thêm con</button>`;
+  }
+
+  function stepUnterhalt() {
+    const p = PARAMS[S.year];
+    const ff = RECIP_FIELDS();
+    return `<div class="list">${S.recips.map((r, i) => `<div class="card"><div class="cardH"><b>Người nhận ${i + 1}</b><button class="ghost" data-del="recips.${i}">Xoá</button></div>
+      ${ff.map((f) => field(f, `recips.${i}.${f.id}`)).join('')}</div>`).join('') || '<p class="empty">Chưa có người nhận. Bỏ qua nếu bạn không gửi tiền về.</p>'}</div>
+      <button class="add" data-add="recips">+ Thêm người nhận</button>
+      <div class="note"><b>Opfergrenze:</b> nếu thu nhập ròng thấp, Sở thuế chỉ chấp nhận một phần thu nhập dành cho chu cấp (1% cho mỗi 500 € thu nhập ròng, tối đa 50%, trừ 5% cho vợ/chồng và mỗi con, tổng mức trừ tối đa 25%). Kết quả sẽ hiện con số này.</div>`;
+  }
+
+  // Kiểm tra trước khi xem kết quả: liệt kê mục bắt buộc còn thiếu và hỏi lại phần không bắt buộc
+  function checkView(req, opt) {
+    const nReq = req.reduce((a, p) => a + p.missing.length, 0);
+    return `<div class="ckHead ${req.length ? 'bad' : 'warnc'}"><b>${req.length ? `Còn thiếu ${nReq} thông tin bắt buộc` : 'Gần xong rồi!'}</b>
+        <p>${req.length ? 'Kết quả sẽ không chính xác nếu thiếu các mục dưới đây. Hãy điền bổ sung trước khi xem kết quả.' : 'Các phần bắt buộc đã đủ. Hãy xác nhận những phần không bắt buộc còn để trống.'}</p></div>
+      ${req.length ? `<h3 class="sub"><span class="req">*</span> Thông tin bắt buộc còn thiếu</h3>
+        <div class="ckList">${req.map((p) => `<div class="ckItem req-i"><span class="ckIc">${icon(p.st.id)}</span><div class="ckTxt"><b>${esc(p.st.title)}</b>
+          <ul>${p.missing.map((m) => `<li>${esc(m.label)}</li>`).join('')}</ul></div>
+          <a class="btn primary" href="#${p.st.id}" data-fix="${p.st.id}">Điền ngay</a></div>`).join('')}</div>` : ''}
+      ${opt.length ? `<h3 class="sub">Phần chưa điền (không bắt buộc)</h3>
+        <p class="lead2">Bạn chắc chắn không có khoản nào ở các phần này chứ? Những khoản này thường giúp được hoàn thuế nhiều hơn.</p>
+        <div class="ckList">${opt.map((p) => `<div class="ckItem opt-i"><span class="ckIc">${icon(p.st.id)}</span><div class="ckTxt"><b>${esc(p.st.title)}</b><p>${esc(p.st.ask)}</p></div>
+          <div class="ckBtns"><button class="btn" data-na="${p.st.id}">Không có, bỏ qua</button><a class="btn primary" href="#${p.st.id}" data-fix="${p.st.id}">Có, điền ngay</a></div></div>`).join('')}</div>` : ''}
+      <div class="actions"><button class="btn" id="showres">Vẫn xem kết quả tạm tính</button></div>`;
+  }
+
+  function stepErgebnis(r) {
+    const stat = STEPS.filter((s) => s.id !== 'ergebnis').map((st) => ({ st, ...statusOf(st) }));
+    const req = stat.filter((p) => p.missing.length);
+    const opt = stat.filter((p) => p.st.optional && p.status === 'empty');
+    if ((req.length || opt.length) && !ui.forceResult) return checkView(req, opt);
+    const provisional = req.length || opt.length;
+    const good = r.refund >= 0;
+    const y = r.year;
+    const pflicht = (S.married && S.persons.B?.z3 > 0) || r.lohnersatz > 410 || (S.misc.gewerbe || 0) !== 0;
+    const warn = [];
+    for (const id of S.married ? ['A', 'B'] : ['A']) {
+      const x = S.persons[id] || {};
+      if ((+x.tage || 0) + (+x.homeTage || 0) > 250) warn.push(`${esc(pname(id))}: tổng ngày đi làm + homeoffice hơn 250 ngày – Sở thuế có thể yêu cầu giải thích.`);
+      if (!x.z3) warn.push(`${esc(pname(id))}: chưa nhập lương (dòng 3).`);
+    }
+    if (S.recips.length && r.unterhalt.opferPct === 0) warn.push('Thu nhập ròng quá thấp so với Opfergrenze – tiền gửi về Việt Nam có thể không được trừ.');
+    if (!S.agreed) warn.push('Bạn chưa xác nhận lưu ý pháp lý ở bước 1.');
+
+    // ELSTER-Karte
+    const map = new Map();
+    const push = (f, v, who) => {
+      if (!v || !f.elster) return;
+      const k = f.elster.split(/[–.]/)[0].trim();
+      if (!map.has(k)) map.set(k, []);
+      map.get(k).push([f.l + (who ? ` (${who})` : ''), f.de, f.unit && f.unit !== '€' ? `${eur2.format(v)} ${f.unit}` : f.t === 'check' ? 'có' : eur2.format(v) + ' €']);
+    };
+    for (const st of STEPS) {
+      for (const id of S.married ? ['A', 'B'] : ['A']) (st.fields || []).forEach((f) => push(f, S.persons[id]?.[f.id], S.married ? pname(id) : ''));
+      (st.shared || []).forEach((f) => push(f, S.misc[f.id]));
+    }
+    S.kids.forEach((k, i) => map.set(`Anlage Kind – ${k.name || 'con ' + (i + 1)}`, [['Năm sinh', 'Geburtsdatum', k.geburtsjahr || '–'], ['Kindergeld (tháng)', 'Kindergeld', k.monate || 12], ['Chi phí gửi trẻ', 'Kinderbetreuungskosten', eur2.format(k.betreuung || 0) + ' €']]));
+    S.recips.forEach((x, i) => map.set(`Anlage Unterhalt – ${x.name || 'người nhận ' + (i + 1)}`, [['Tiền đã gửi', 'Unterhaltsleistungen', eur2.format(x.betrag || 0) + ' €'], ['Số tháng', 'Zeitraum', x.monate || 12], ['Thu nhập riêng', 'eigene Einkünfte', eur2.format(x.eigenEinkommen || 0) + ' €'], ['Có thể được trừ', '', fmt(r.unterhalt.recipDetail[i]?.ded || 0)]]));
+
+    return `${provisional ? `<div class="missBox"><b>Kết quả tạm tính</b> – còn ${req.length ? `thiếu thông tin ở: ${req.map((p) => esc(p.st.title)).join(', ')}` : ''}${req.length && opt.length ? '; ' : ''}${opt.length ? `chưa xác nhận: ${opt.map((p) => esc(p.st.title)).join(', ')}` : ''}. <a href="#ergebnis" id="recheck">Kiểm tra lại</a></div>` : ''}
+      <div class="verdict ${good ? 'pos' : 'neg'}">
+        <p>Ước tính năm ${y}: bạn ${good ? 'có thể được hoàn' : 'có thể phải nộp thêm'}</p>
+        <strong>${fmt(Math.abs(r.refund))}</strong>
+        <p class="small">Thuế thực tế ${fmt(r.tax.total)} · đã nộp qua lương ${fmt(r.paid.total)}</p></div>
+      ${warn.length ? `<div class="warn"><b>Cần kiểm tra</b><ul>${warn.map((w) => `<li>${w}</li>`).join('')}</ul></div>` : ''}
+      <div class="note"><b>Hạn nộp:</b> ${pflicht ? `có thể bạn <b>bắt buộc</b> khai thuế (vợ chồng đều đi làm – thường Steuerklasse III/V, có trợ cấp > 410 € hoặc kinh doanh). Hạn tự khai: <b>31.07.${y + 1}</b>.` : `nếu không bắt buộc, bạn có thể khai tự nguyện đến <b>31.12.${y + 4}</b>.`}</div>
+      <h3 class="sub">Cách tính từng bước</h3>
+      <div class="scroll"><table class="calc"><tbody>${r.steps.map((s) => `<tr class="${s.kind || ''}"><td>${esc(s.label)}${s.note ? `<small>${esc(s.note)}</small>` : ''}</td><td class="num">${fmt(s.value)}</td></tr>`).join('')}
+        <tr class="sum"><td>Thuế thu nhập (Einkommensteuer)</td><td class="num">${fmt(r.tax.est)}</td></tr>
+        <tr><td>Thuế đoàn kết (Solidaritätszuschlag)</td><td class="num">${eur2.format(r.tax.soli)} €</td></tr>
+        <tr><td>Thuế nhà thờ (Kirchensteuer)</td><td class="num">${eur2.format(r.tax.kist)} €</td></tr>
+        <tr class="sum"><td>Tổng thuế phải chịu</td><td class="num">${fmt(r.tax.total)}</td></tr>
+        <tr><td>Đã bị trừ qua lương (dòng 4–6)${r.paid.voraus ? ' + tạm nộp' : ''}</td><td class="num">${fmt(r.paid.total)}</td></tr>
+        <tr class="sum ${good ? 'pos' : 'neg'}"><td>${good ? 'Được hoàn (Erstattung)' : 'Phải nộp thêm (Nachzahlung)'}</td><td class="num">${fmt(Math.abs(r.refund))}</td></tr></tbody></table></div>
+      <h3 class="sub">Bản đồ điền ELSTER</h3>
+      <p class="lead2">Đăng nhập <a href="https://www.elster.de" target="_blank" rel="noopener">elster.de</a> → „Formulare & Leistungen“ → „Einkommensteuererklärung“ → chọn „Belegabruf“ để tự điền dữ liệu đã có. Sau đó mở từng Anlage dưới đây và đối chiếu.</p>
+      <div class="map">${[...map].map(([k, rows]) => `<div class="mapC"><h4>${esc(k)}</h4><div class="scroll"><table><tbody>${rows.map(([a, b, c]) => `<tr><td>${esc(a)}${b ? `<small>${esc(b)}</small>` : ''}</td><td class="num">${esc(c)}</td></tr>`).join('')}</tbody></table></div></div>`).join('') || '<p class="empty">Chưa có số liệu.</p>'}</div>
+      <h3 class="sub">Giấy tờ nên giữ lại</h3>
+      <ul class="docsAll">${STEPS.filter((st) => st.docs).flatMap((st) => st.docs.map((d) => `<li>${esc(d)}</li>`)).join('')}</ul>
+      <div class="actions"><button class="primary" id="copy">Sao chép bản tóm tắt</button><span id="copyMsg" class="small" aria-live="polite"></span></div>
+      <p class="disc">Kết quả là ước tính, đã đơn giản hoá nhiều quy định (Opfergrenze, Gewerbesteuer-Anrechnung, Riester, thu nhập nước ngoài…). Số liệu luật năm ${y} cần được đối chiếu với nguồn của Bundesministerium der Finanzen. Trường hợp phức tạp hãy hỏi Steuerberater hoặc Lohnsteuerhilfeverein.</p>`;
+  }
+
+  // ---------- Layout ----------
+  function renderProgress(stat) {
+    const parts = STEPS.filter((s) => s.id !== 'ergebnis');
+    const done = parts.filter((s) => stat[s.id].status === 'done').length;
+    const pct = Math.round((done / parts.length) * 100);
+    const cur = STEPS.findIndex((s) => s.id === ui.step) + 1;
+    $('#prog').innerHTML = `<div class="progTop"><span>Bước ${cur}/${STEPS.length}: <b>${esc(STEPS[cur - 1].title)}</b></span><span class="pct">${pct}%</span></div>
+      <div class="progTrack" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" aria-label="Tiến độ khai"><i style="width:${pct}%"></i></div>
+      <div class="progDots">${parts.map((s) => `<a href="#${s.id}" class="${stat[s.id].status === 'done' ? 'ok' : stat[s.id].status === 'partial' ? 'part' : ''} ${s.id === ui.step ? 'cur' : ''}" title="${esc(s.title)}"></a>`).join('')}</div>
+      <p class="progN">${done}/${parts.length} phần đã điền xong</p>`;
+  }
+
+  function renderNav(r) {
+    const stat = statusMap();
+    renderProgress(stat);
+    const BADGE = { done: '<span class="ck">✓</span>', partial: '<span class="ck ckw">!</span>', empty: '' };
+    const TIP = { done: 'đã điền xong', partial: 'còn thiếu thông tin', empty: 'chưa điền' };
+    $('#nav').innerHTML = STEPS.map((st) => {
+      const s = stat[st.id]?.status;
+      return `<a href="#${st.id}" class="${ui.step === st.id ? 'on' : ''} ${s ? 'st-' + s : ''}" ${ui.step === st.id ? 'aria-current="step"' : ''} title="${s ? TIP[s] : ''}">
+      <span class="n">${icon(st.id)}${s ? BADGE[s] : ''}</span><span class="t">${esc(st.title)}<small>${s === 'partial' ? `Còn thiếu ${stat[st.id].missing.length} mục` : esc(st.de)}</small></span></a>`;
+    }).join('') + '<p class="navLegend"><span class="lgi"><span class="lg lgd">✓</span> đã xong</span><span class="lgi"><span class="lg lgp">!</span> còn thiếu</span><span class="lgi"><span class="lg lge"></span> chưa điền</span></p>';
+  }
+
+  function renderStep() {
+    const st = STEPS.find((x) => x.id === ui.step) || STEPS[0];
+    const i = STEPS.indexOf(st);
+    const r = compute(S);
+    const stInfo = st.id !== 'ergebnis' ? statusOf(st) : null;
+    markMissing = !!stInfo && (stInfo.status === 'partial' || ui.fromCheck === st.id);
+    let body;
+    if (st.id === 'start') body = stepStart();
+    else if (st.id === 'kinder') body = stepKinder();
+    else if (st.id === 'unterhalt') body = stepUnterhalt();
+    else if (st.id === 'ergebnis') body = stepErgebnis(r);
+    else body = stepFields(st);
+    $('#form').innerHTML = `
+      ${S.sample ? `<div class="sample"><span>Đang hiển thị <b>hồ sơ mẫu</b> (gia đình 2 người đi làm, 1 con, gửi tiền cho mẹ ở Việt Nam).</span><button class="primary" id="fresh">Bắt đầu hồ sơ của tôi</button></div>` : ''}
+      <header class="stepH"><span class="stepIc">${icon(st.id)}</span><p class="kicker">Bước ${i + 1}/${STEPS.length} · ${esc(st.de)}</p><h2>${esc(st.title)}</h2>${st.intro ? `<p class="lead2">${esc(st.intro)}</p>` : ''}${docsBox(st)}</header>
+      ${stInfo && stInfo.missing.length && st.id !== 'start' ? '<p class="reqNote"><span class="req">*</span> = cần để chương trình tính đúng (nhập 0 nếu không có)</p>' : ''}
+      ${stInfo?.status === 'partial' ? `<p class="missBox">Còn thiếu <b>${stInfo.missing.length}</b> mục bắt buộc: ${stInfo.missing.map((m) => esc(m.label)).join(', ')}.</p>` : ''}
+      <form id="stepForm" novalidate>${body}
+      ${st.optional && !stInfo.has ? `<div class="naBox"><p class="naQ">${esc(st.ask)}</p><label class="check naL"><input type="checkbox" id="na-${st.id}" data-path="na.${st.id}" ${S.na?.[st.id] ? 'checked' : ''}><span>Không, tôi không có khoản nào ở phần này</span></label><p class="naH">Nếu có, hãy điền vào các ô phía trên.</p></div>` : ''}</form>
+      <div class="pager">${i > 0 ? `<a class="btn" href="#${STEPS[i - 1].id}">← ${esc(STEPS[i - 1].title)}</a>` : '<span></span>'}
+        ${i < STEPS.length - 1 ? `<a class="btn primary" href="#${STEPS[i + 1].id}">Tiếp: ${esc(STEPS[i + 1].title)} →</a>` : `<button class="btn" id="reset">Xoá toàn bộ dữ liệu</button>`}</div>`;
+    renderNav(r); renderSum(r);
+  }
+
+  function renderSum(r = compute(S)) {
+    const good = r.refund >= 0;
+    const max = Math.max(r.tax.total, r.paid.total, 1);
+    const w = (v) => `${Math.max(0, (v / max) * 100).toFixed(2)}%`;
+    const gap = Math.abs(r.refund);
+    if (!r.paid.total && !r.tax.total) {
+      $('#sum').innerHTML = `<p class="sumT">Ước tính ${r.year}</p>
+        <p class="big" style="color:var(--mute)">– €</p>
+        <p class="bigL">Chưa đủ số liệu để ước tính</p>
+        <p class="barNote">Hãy nhập <b>tổng lương</b> (dòng 3) và <b>thuế đã bị trừ</b> (dòng 4) từ Lohnsteuerbescheinigung ở bước <a href="#lohn">Lương &amp; thuế đã khấu trừ</a>. Kết quả sẽ hiện ở đây ngay khi bạn gõ.</p>
+        <a class="btn primary wide" href="#lohn">Đi tới bước nhập lương</a>
+        <p class="small">Chỉ để tham khảo, không phải tư vấn thuế.</p>`;
+      $('#bar').innerHTML = `<span>Ước tính ${r.year}</span><b style="color:var(--mute)">– €</b><a href="#lohn">Nhập lương</a>`;
+      return;
+    }
+    $('#sum').innerHTML = `<p class="sumT">Ước tính ${r.year}${S.sample ? ' · dữ liệu mẫu' : ''}</p>
+      <p class="big ${good ? 'pos' : 'neg'}">${good ? '+' : '−'}${fmt(Math.abs(r.refund))}</p>
+      <p class="bigL">${good ? 'có thể được hoàn lại' : 'có thể phải nộp thêm'}</p>
+      <div class="bars">
+        <div class="bar"><span>Đã nộp qua lương</span><div class="track"><i class="paid" style="width:${w(good ? r.tax.total : r.paid.total)}"></i>${good && gap ? `<i class="gain" style="width:${w(gap)}"></i>` : ''}</div><b>${fmt(r.paid.total)}</b></div>
+        <div class="bar"><span>Thuế thực tế</span><div class="track"><i class="due" style="width:${w(good ? r.tax.total : r.paid.total)}"></i>${!good && gap ? `<i class="loss" style="width:${w(gap)}"></i>` : ''}</div><b>${fmt(r.tax.total)}</b></div>
+      </div>
+      <p class="barNote">${good
+        ? `Bạn đã nộp qua lương <b>nhiều hơn</b> thuế thực tế. Phần <span class="pos">màu xanh</span> (${fmt(gap)}) là số tiền thừa, sẽ được <b>hoàn lại</b>.`
+        : `Thuế thực tế <b>cao hơn</b> số đã nộp qua lương. Phần <span class="neg">màu đỏ</span> (${fmt(gap)}) là số tiền <b>phải nộp thêm</b>.`}</p>
+      ${(S.married ? ['A', 'B'] : ['A']).some((id) => S.persons[id]?.z3 > 0 && !S.persons[id]?.z23 && !S.persons[id]?.z25)
+        ? `<p class="barNote warnNote"><b>Chưa nhập bảo hiểm</b> (dòng 22a–27 của Lohnsteuerbescheinigung). Thiếu các số này, thuế thực tế bị tính cao hơn và kết quả <b>chưa chính xác</b>. <a href="#lohn">Bổ sung ngay</a></p>` : ''}
+      <dl><div><dt>Tổng thu nhập</dt><dd>${fmt(r.gde)}</dd></div><div><dt>Thu nhập chịu thuế</dt><dd>${fmt(r.zvE)}</dd></div>
+      ${r.kids.kgSum ? `<div><dt>Kindergeld đã nhận</dt><dd>${fmt(r.kids.kgSum)}</dd></div>` : ''}</dl>
+      ${ui.step !== 'ergebnis' ? '<a class="btn primary wide" href="#ergebnis">Xem cách tính chi tiết</a>' : ''}
+      <p class="small">Chỉ để tham khảo, không phải tư vấn thuế.</p>`;
+    $('#bar').innerHTML = `<span>Ước tính ${r.year}</span><b class="${good ? 'pos' : 'neg'}">${good ? '+' : '−'}${fmt(Math.abs(r.refund))}</b><a href="#ergebnis">Chi tiết</a>`;
+  }
+
+  // ---------- Events ----------
+  const STRUCTURAL = new Set(['married', 'year', 'alleinerziehend']);
+  document.addEventListener('input', (e) => {
+    const el = e.target.closest('[data-path]');
+    if (!el) return;
+    const path = el.dataset.path;
+    let v;
+    if (el.type === 'checkbox') v = el.checked;
+    else if (el.tagName === 'SELECT') v = path === 'married' ? el.value === '1' : el.dataset.num ? Number(el.value) : el.value;
+    else if (el.dataset.num) v = parseNum(el.value);
+    else v = el.value;
+    set(path, v);
+    if (S.sample && path !== 'agreed') S.sample = false;
+    save();
+    const fbox = el.closest('.f.miss');
+    if (fbox && filled(v)) { fbox.classList.remove('miss'); fbox.querySelector('.missTag')?.remove(); }
+    if (el.dataset.pair) {
+      // Ngày & km đi theo cặp: ô kia chỉ bắt buộc khi ô này có số
+      document.querySelectorAll(`[data-req-for="${el.dataset.pair}"]`).forEach((x) => { x.hidden = !filled(v); });
+      if (!filled(v)) { const ob = document.getElementById('f-' + el.dataset.pair.replace(/\./g, '-'))?.closest('.f.miss'); if (ob) { ob.classList.remove('miss'); ob.querySelector('.missTag')?.remove(); } }
+    }
+    const cur = STEPS.find((x) => x.id === ui.step);
+    const mb = document.querySelector('#form > .missBox');
+    if (mb && cur && cur.id !== 'ergebnis') {
+      const si = statusOf(cur);
+      if (si.status === 'partial') mb.innerHTML = `Còn thiếu <b>${si.missing.length}</b> mục bắt buộc: ${si.missing.map((m) => esc(m.label)).join(', ')}.`;
+      else mb.remove();
+    }
+    if (STRUCTURAL.has(path) || path.startsWith('church')) renderStep();
+    else { const r = compute(S); renderSum(r); renderNav(r); }
+    if (el.dataset.line) {
+      const txt = show(v) || '–';
+      const lv = document.querySelector(`.lr[data-l="${el.dataset.line}"] .lv`); if (lv) lv.textContent = txt;
+      const pv = el.closest('.f')?.querySelector('.pk.cur .lv'); if (pv) pv.textContent = txt;
+    }
+  });
+  document.addEventListener('change', (e) => {
+    const el = e.target;
+    if (el.dataset?.num && !el.dataset.plain && el.tagName === 'INPUT') el.value = show(get(el.dataset.path));
+  });
+  const highlight = (l) => {
+    document.querySelectorAll('.lr.hl').forEach((x) => x.classList.remove('hl'));
+    const row = l && document.querySelector(`.lr[data-l="${l}"], .lr[data-l="${l}a"]`);
+    document.querySelector('.lstb')?.classList.toggle('focus', !!row);
+    if (row) row.classList.add('hl');
+  };
+  document.addEventListener('focusin', (e) => highlight(e.target.dataset?.line));
+  document.addEventListener('focusout', (e) => { if (!e.relatedTarget?.dataset?.line) highlight(null); });
+  // Bấm vào một dòng trên tờ minh hoạ → nhảy tới ô nhập tương ứng
+  document.addEventListener('click', (e) => {
+    const row = e.target.closest('.lr');
+    if (!row) return;
+    const inp = document.querySelector(`input[data-line="${row.dataset.l}"]`);
+    if (inp) { inp.focus(); inp.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+  });
+  document.addEventListener('submit', (e) => e.preventDefault());
+  document.addEventListener('click', (e) => {
+    const a = e.target.closest('a[data-fix], #recheck');
+    if (!a) return;
+    if (a.id === 'recheck') { e.preventDefault(); ui.forceResult = false; renderStep(); window.scrollTo(0, 0); return; }
+    ui.fromCheck = a.dataset.fix;
+  });
+  document.addEventListener('click', async (e) => {
+    const t = e.target.closest('button');
+    if (!t) return;
+    if (t.dataset.person) { ui.person = t.dataset.person; renderStep(); return; }
+    if (t.dataset.add) { e.preventDefault(); S[t.dataset.add].push(t.dataset.add === 'kids' ? { monate: 12 } : { monate: 12, faktor: 0.5 }); S.sample = false; save(); renderStep(); return; }
+    if (t.dataset.del) { e.preventDefault(); const [k, i] = t.dataset.del.split('.'); S[k].splice(+i, 1); save(); renderStep(); return; }
+    if (t.dataset.na) { S.na = { ...(S.na || {}), [t.dataset.na]: true }; save(); renderStep(); return; }
+    if (t.id === 'showres') { ui.forceResult = true; renderStep(); return; }
+    if (t.id === 'fresh') { S = blank(); save(); location.hash = '#start'; renderStep(); return; }
+    if (t.id === 'reset') {
+      if (t.dataset.armed) { S = blank(); save(); location.hash = '#start'; renderStep(); }
+      else { t.dataset.armed = '1'; t.textContent = 'Bấm lần nữa để xác nhận xoá'; }
+      return;
+    }
+    if (t.id === 'example') { S = example(); save(); renderStep(); return; }
+    if (t.id === 'copy') {
+      const r = compute(S);
+      const txt = [`Ước tính thuế ${r.year} (tham khảo)`, ...r.steps.map((s) => `${s.label}: ${fmt(s.value)}`),
+        `Tổng thuế: ${fmt(r.tax.total)}`, `Đã nộp: ${fmt(r.paid.total)}`, `${r.refund >= 0 ? 'Được hoàn' : 'Nộp thêm'}: ${fmt(Math.abs(r.refund))}`].join('\n');
+      try { await navigator.clipboard.writeText(txt); $('#copyMsg').textContent = 'Đã sao chép.'; } catch { $('#copyMsg').textContent = 'Trình duyệt không cho phép sao chép.'; }
+    }
+  });
+
+  const route = () => {
+    const h = location.hash.slice(1);
+    if (h && !STEPS.some((s) => s.id === h)) { document.getElementById(h)?.scrollIntoView({ block: 'start' }); return; }
+    if (STEPS.some((s) => s.id === h)) ui.step = h;
+    renderStep();
+    if (h) $('#form').scrollIntoView({ block: 'start' });
+  };
+  window.addEventListener('hashchange', route);
+  route();
+}

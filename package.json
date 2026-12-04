@@ -1,0 +1,11 @@
+{
+  "name": "steuer-vn",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "build": "node build.mjs",
+    "test:e2e": "node build.mjs && node --test tests/e2e/*.e2e.mjs",
+    "test:all": "npm test && npm run test:e2e"
+  }
+}

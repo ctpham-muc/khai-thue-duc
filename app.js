@@ -530,6 +530,58 @@ import { STEPS, LSTB, LAENDER } from './fields.js';
     if (inp) { inp.focus(); inp.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
   });
   document.addEventListener('submit', (e) => e.preventDefault());
+
+  // ---------- Cài ứng dụng lên điện thoại: chỉ gợi ý khi CHƯA cài ----------
+  const INST_KEY = 'steuer-vn-installed';
+  const flag = { get: () => { try { return localStorage.getItem(INST_KEY); } catch { return null; } },
+    set: (v) => { try { localStorage.setItem(INST_KEY, v); } catch { /* ignore */ } } };
+  const isStandalone = () => matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches || navigator.standalone === true;
+  const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+  const isWeb = () => /^https?:$/.test(location.protocol) && !/claude/.test(location.hostname);
+  let installPrompt = null;
+  let installedHere = false;
+  function renderInstall() {
+    const box = $('#install');
+    if (!box) return;
+    const hide = () => { box.hidden = true; box.innerHTML = ''; };
+    // Đang chạy như ứng dụng đã cài → ghi nhớ, không bao giờ gợi ý cài nữa
+    if (isStandalone()) { flag.set('1'); return hide(); }
+    if (!isWeb() || !isPhone()) return hide();
+    if (installedHere || flag.get() === '1') {
+      if (flag.get() === 'hidden') return hide();
+      box.className = 'ok'; box.hidden = false;
+      box.innerHTML = '<p>✓ <b>Ứng dụng đã được cài trên máy này.</b> Hãy mở biểu tượng „Khai thuế Đức“ trên màn hình chính – không cần cài lại.</p><div class="btns"><button class="btn" id="instClose">Đóng</button></div>';
+      return;
+    }
+    if (flag.get() === 'hidden') return hide();
+    box.className = '';
+    if (installPrompt) {
+      box.hidden = false;
+      box.innerHTML = '<p><b>Cài „Khai thuế Đức“ lên điện thoại</b> – mở nhanh từ màn hình chính, chạy cả khi không có mạng.</p><div class="btns"><button class="btn primary" id="instGo">Cài ứng dụng</button><button class="btn" id="instNo">Để sau</button></div>';
+    } else if (isIOS()) {
+      box.hidden = false;
+      box.innerHTML = '<p><b>Cài lên iPhone:</b> bấm nút Chia sẻ <span aria-hidden="true">⬆︎</span> → „Thêm vào MH chính“. <b>Nếu đã cài rồi thì không cần cài lại</b> – mở biểu tượng trên màn hình chính.</p><div class="btns"><button class="btn" id="instDone">Tôi đã cài rồi</button><button class="btn" id="instNo">Để sau</button></div>';
+    } else hide(); // Android: trình duyệt chỉ báo „có thể cài“ khi chưa cài → không báo thì không gợi ý
+  }
+  addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installPrompt = e; renderInstall(); });
+  addEventListener('appinstalled', () => { installPrompt = null; flag.set('1'); installedHere = true; renderInstall(); toast('Đã cài ứng dụng – mở từ biểu tượng trên màn hình chính.'); });
+  document.addEventListener('click', async (e) => {
+    const b = e.target.closest('#install button');
+    if (!b) return;
+    if (b.id === 'instGo' && installPrompt) {
+      installPrompt.prompt();
+      const choice = await installPrompt.userChoice.catch(() => null);
+      installPrompt = null;
+      if (choice?.outcome === 'accepted') { flag.set('1'); installedHere = true; }
+    } else if (b.id === 'instDone') { flag.set('1'); installedHere = true; }
+    else if (b.id === 'instNo' || b.id === 'instClose') flag.set('hidden');
+    renderInstall();
+  });
+  // Android/Chrome: hỏi trình duyệt xem ứng dụng này đã cài trên máy chưa
+  if (navigator.getInstalledRelatedApps && isWeb()) {
+    navigator.getInstalledRelatedApps().then((apps) => { if (apps.length) { installedHere = true; renderInstall(); } }).catch(() => {});
+  }
+  renderInstall();
   // Mở lại file dữ liệu (.json) đã lưu
   $('#jsonFile')?.addEventListener('change', async (e) => {
     const file = e.target.files?.[0];

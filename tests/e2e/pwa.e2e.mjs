@@ -46,3 +46,68 @@ test('PWA: Manifest, Icons, Service Worker und Offline-Start', async () => {
   assert.deepEqual(errors, []);
   await ctx.close();
 });
+
+test('Installation: als App geöffnet → kein Installationshinweis, wird gemerkt', async () => {
+  const ctx = await browser.newContext({ ...devices['iPhone 13'] });
+  await ctx.addInitScript(() => {
+    const mm = window.matchMedia.bind(window);
+    window.matchMedia = (q) => (/display-mode: standalone/.test(q) ? { matches: true, media: q, addEventListener() {}, removeEventListener() {} } : mm(q));
+  });
+  const p = await ctx.newPage();
+  await p.goto(base);
+  await p.waitForSelector('#nav a');
+  assert.equal(await p.isVisible('#install'), false);
+  assert.equal(await p.evaluate(() => localStorage.getItem('steuer-vn-installed')), '1');
+  await ctx.close();
+});
+
+test('Installation iPhone (Safari): Hinweis nur bis „Tôi đã cài rồi“, danach kein erneutes Installieren', async () => {
+  const ctx = await browser.newContext({ ...devices['iPhone 13'] });
+  const p = await ctx.newPage();
+  await p.goto(base);
+  await p.waitForSelector('#install:not([hidden])');
+  assert.match(await p.textContent('#install'), /Thêm vào MH chính/);
+  await p.click('#instDone');
+  assert.match(await p.textContent('#install'), /đã được cài.*không cần cài lại/);
+  await p.reload();
+  await p.waitForSelector('#nav a');
+  assert.doesNotMatch(await p.textContent('#install'), /Thêm vào MH chính/);
+  assert.match(await p.textContent('#install'), /không cần cài lại/);
+  await p.click('#instClose');
+  await p.reload();
+  await p.waitForSelector('#nav a');
+  assert.equal(await p.isVisible('#install'), false);
+  await ctx.close();
+});
+
+test('Installation Android: Button nur mit Installationsangebot des Browsers, nach Installation weg', async () => {
+  const ctx = await browser.newContext({ ...devices['Pixel 7'] });
+  const p = await ctx.newPage();
+  await p.goto(base);
+  await p.waitForSelector('#nav a');
+  // Ohne Angebot des Browsers (z. B. schon installiert) → kein Hinweis
+  assert.equal(await p.isVisible('#install'), false);
+  await p.evaluate(() => {
+    const e = new Event('beforeinstallprompt', { cancelable: true });
+    e.prompt = () => { window.__prompted = true; };
+    e.userChoice = Promise.resolve({ outcome: 'accepted' });
+    dispatchEvent(e);
+  });
+  await p.waitForSelector('#instGo');
+  await p.click('#instGo');
+  assert.equal(await p.evaluate(() => window.__prompted), true);
+  await p.waitForFunction(() => /không cần cài lại/.test(document.querySelector('#install').textContent));
+  assert.equal(await p.locator('#instGo').count(), 0);
+  await p.reload();
+  await p.waitForSelector('#nav a');
+  assert.equal(await p.locator('#instGo').count(), 0);
+  await ctx.close();
+});
+
+test('Installation: kein Hinweis auf dem Computer', async () => {
+  const p = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+  await p.goto(base);
+  await p.waitForSelector('#nav a');
+  assert.equal(await p.isVisible('#install'), false);
+  await p.close();
+});

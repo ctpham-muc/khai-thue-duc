@@ -3,6 +3,7 @@
   "short_name": "Khai thuế Đức",
   "description": "Công cụ tham khảo ước tính thuế thu nhập ở Đức bằng tiếng Việt.",
   "lang": "vi",
+  "id": "/khai-thue-duc/",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
@@ -10,8 +11,28 @@
   "background_color": "#ffffff",
   "theme_color": "#c8102e",
   "icons": [
-    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
-    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
-  ]
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "related_applications": [
+    {
+      "platform": "webapp",
+      "url": "https://ctpham-muc.github.io/khai-thue-duc/manifest.webmanifest"
+    }
+  ],
+  "prefer_related_applications": false
 }

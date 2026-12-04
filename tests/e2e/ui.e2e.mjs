@@ -198,7 +198,7 @@ describe('Oberfläche (E2E)', { skip: !chromium && 'Playwright nicht installiert
     assert.match(await p.textContent('#saveMsg'), /Đã tải file/);
     // Kopieren (Fallback ohne Clipboard-API)
     await p.click('#copy');
-    assert.match(await p.textContent('#saveMsg'), /sao chép/);
+    await p.waitForFunction(() => /sao chép/.test(document.querySelector('#saveMsg').textContent), null, { timeout: 5000 });
     // Datensicherung
     const [dj] = await Promise.all([p.waitForEvent('download'), p.click('#saveJson')]);
     assert.match(dj.suggestedFilename(), /\.json$/);

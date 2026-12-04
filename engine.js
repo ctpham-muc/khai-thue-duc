@@ -115,7 +115,11 @@ export function compute(s) {
   const married = !!s.married;
   const ids = married ? ['A', 'B'] : ['A'];
   const persons = ids.map((id) => ({ id, x: (s.persons && s.persons[id]) || {} }));
-  const kids = (s.kids || []).filter(Boolean);
+  // Chỉ tính con có năm sinh hợp lệ: không sau năm thuế, không quá 25 tuổi
+  const kids = (s.kids || []).filter(Boolean).filter((k) => {
+    const gj = n(k.geburtsjahr);
+    return !gj || (gj <= year && gj >= year - 25);
+  });
   const recips = (s.recips || []).filter(Boolean);
   const m = s.misc || {};
   const steps = [];

@@ -165,6 +165,17 @@ describe('Sonderausgaben', () => {
 });
 
 describe('Kinder: Günstigerprüfung (§31 EStG)', () => {
+  test('ungültiges Geburtsjahr (nach dem Steuerjahr / über 25) wird nicht gezählt', () => {
+    const mk = (born) => compute(single({}, { kids: [{ geburtsjahr: born, monate: 12, voll: true }] })).kids.kgSum;
+    assert.equal(mk(2026), 0); // Steuerjahr 2025, Kind 2026 geboren
+    assert.equal(mk(1999), 0); // 26 Jahre
+    assert.equal(mk(2000), 255 * 12); // wird 2025 25 → zählt noch
+    assert.equal(mk(2025), 255 * 12);
+  });
+  test('Monate werden auf 12 begrenzt', () => {
+    const r = compute(single({}, { kids: [{ geburtsjahr: 2018, monate: 15, voll: true }] }));
+    assert.equal(r.kids.kgSum, 255 * 12);
+  });
   test('mittleres Einkommen: Kindergeld günstiger', () => {
     const r = compute(single({}, { kids: [{ geburtsjahr: 2018, monate: 12, voll: true }] }));
     assert.equal(r.kids.kfbBetter, false);

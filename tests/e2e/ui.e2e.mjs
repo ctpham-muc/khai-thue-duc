@@ -106,6 +106,32 @@ describe('Oberfläche (E2E)', { skip: !chromium && 'Playwright nicht installiert
     await p.close();
   });
 
+  test('Kinder: Geburtsjahr nach Steuerjahr und Monate > 12 werden abgelehnt', async () => {
+    const p = await open('#start');
+    await p.click('#fresh');
+    await p.goto(URL + '#kinder');
+    await p.click('button[data-add="kids"]');
+    const box = (id) => p.locator(`#f-kids-0-${id}`).locator('xpath=ancestor::div[contains(@class,"f")][1]');
+    await p.fill('#f-kids-0-geburtsjahr', '2027');
+    await p.fill('#f-kids-0-monate', '13');
+    assert.match(await box('geburtsjahr').getAttribute('class'), /\bbad\b/);
+    assert.match(await box('geburtsjahr').locator('.errMsg').textContent(), /không được sau năm khai thuế 2025/);
+    assert.match(await box('monate').locator('.errMsg').textContent(), /tối đa 12 tháng/);
+    await p.waitForFunction(() => /st-partial/.test(document.querySelector('#nav a[href="#kinder"]').className));
+    // Kind mit ungültigem Jahr zählt nicht für das Kindergeld
+    assert.doesNotMatch(await p.textContent('#sum'), /Kindergeld đã nhận/);
+    await p.fill('#f-kids-0-geburtsjahr', '2019');
+    await p.fill('#f-kids-0-monate', '12');
+    assert.doesNotMatch(await box('geburtsjahr').getAttribute('class'), /\bbad\b/);
+    assert.equal(await box('monate').locator('.errMsg').isHidden(), true);
+    await p.waitForFunction(() => /st-done/.test(document.querySelector('#nav a[href="#kinder"]').className));
+    // Prüfseite listet ungültige Werte
+    await p.fill('#f-kids-0-monate', '20');
+    await p.goto(URL + '#ergebnis');
+    assert.match(await p.textContent('.ckList'), /Số tháng nhận Kindergeld.*tối đa 12 tháng/);
+    await p.close();
+  });
+
   test('Kinder hinzufügen und löschen; Geburtsjahr ohne Tausenderpunkt', async () => {
     const p = await open('#start');
     await p.click('#fresh');

@@ -31,6 +31,17 @@ import { STEPS, LSTB, LAENDER } from './fields.js';
     return Number.isFinite(x) ? x : '';
   };
   const show = (v) => (v === '' || v == null ? '' : eur2.format(v));
+  // Kiểm tra giới hạn hợp lệ (năm sinh, số tháng…). Trả về thông báo lỗi hoặc ''.
+  const invalidMsg = (f, v) => {
+    if (typeof v !== 'number' || Number.isNaN(v)) return '';
+    if (f.int && !Number.isInteger(v)) return 'Phải là số nguyên';
+    if (f.max != null && v > f.max) return f.maxMsg || `Không được lớn hơn ${f.max}`;
+    if (f.min != null && v < f.min) return f.minMsg || `Không được nhỏ hơn ${f.min}`;
+    return '';
+  };
+  const rangeAttrs = (f) => ['int', 'min', 'max', 'minMsg', 'maxMsg'].filter((k) => f[k] != null)
+    .map((k) => `data-v-${k.toLowerCase()}="${esc(String(f[k]))}"`).join(' ');
+  const rangeOf = (el) => { const d = el.dataset; return { int: d.vInt != null, min: d.vMin != null ? Number(d.vMin) : null, max: d.vMax != null ? Number(d.vMax) : null, minMsg: d.vMinmsg, maxMsg: d.vMaxmsg }; };
 
   const blank = () => ({ year: 2025, married: false, land: 'NW', church: {}, alleinerziehend: false,
     persons: { A: { konto: true }, B: {} }, kids: [], recips: [], misc: {}, na: {}, agreed: false, sample: false });
@@ -79,8 +90,8 @@ import { STEPS, LSTB, LAENDER } from './fields.js';
     const p = PARAMS[S.year];
     const kidFields = [
       { t: 'text', id: 'name', l: 'Tên con', ex: 'Minh' },
-      { id: 'geburtsjahr', req: 1, plain: 1, l: 'Năm sinh', de: 'Geburtsjahr', unit: '', ex: '2019', hint: 'Con dưới 18 tuổi, hoặc 18–25 tuổi đang đi học/học nghề.' },
-      { id: 'monate', req: 1, l: 'Số tháng nhận Kindergeld trong năm', de: 'Monate', unit: 'tháng', ex: '12', hint: `Con sinh trong năm: tính cả tháng sinh. Kindergeld ${S.year}: ${p.kindergeld} €/tháng.` },
+      { id: 'geburtsjahr', req: 1, plain: 1, int: 1, min: S.year - 25, max: S.year, minMsg: `Con sinh trước ${S.year - 25} đã quá 25 tuổi – không còn được tính`, maxMsg: `Năm sinh không được sau năm khai thuế ${S.year}`, l: 'Năm sinh', de: 'Geburtsjahr', unit: '', ex: '2019', hint: `Con dưới 18 tuổi, hoặc 18–25 tuổi đang đi học/học nghề. Năm sinh từ ${S.year - 25} đến ${S.year}.` },
+      { id: 'monate', req: 1, int: 1, min: 1, max: 12, maxMsg: 'Một năm chỉ có tối đa 12 tháng', minMsg: 'Ít nhất 1 tháng', l: 'Số tháng nhận Kindergeld trong năm', de: 'Monate', unit: 'tháng', ex: '12', hint: `Từ 1 đến 12. Con sinh trong năm: tính từ tháng sinh (sinh tháng 9 → 4 tháng). Kindergeld ${S.year}: ${p.kindergeld} €/tháng.` },
       { id: 'betreuung', l: 'Chi phí gửi trẻ', de: 'Kinderbetreuungskosten', ex: '1.800', hint: 'Kita, Tagesmutter, Hort – con dưới 14 tuổi. KHÔNG gồm tiền ăn trưa.', help: `Được trừ 80%, tối đa ${p.betreuungMax} €/con. Phải chuyển khoản. Phần chủ lao động trợ cấp miễn thuế phải trừ ra.`, elster: 'Anlage Kind – „Kinderbetreuungskosten“.' },
     ];
     if (!S.married) kidFields.push({ t: 'check', id: 'voll', l: 'Tôi nhận toàn bộ khoản miễn thuế', de: 'Übertragung des Kinderfreibetrags', hint: 'Khi bố/mẹ kia không đóng tiền nuôi con hoặc đã chuyển phần của họ cho bạn.' });
@@ -91,7 +102,7 @@ import { STEPS, LSTB, LAENDER } from './fields.js';
     return [
       { t: 'text', req: 1, id: 'name', l: 'Người nhận & quan hệ', ex: 'Mẹ – Nguyễn Thị Hoa', hint: 'Chỉ người bạn có nghĩa vụ nuôi dưỡng theo luật Đức: cha mẹ, ông bà, con, cháu, vợ/chồng (khi không khai chung). Anh chị em, cô dì chú bác KHÔNG được.' },
       { id: 'betrag', req: 1, l: 'Tổng tiền đã gửi trong năm', de: 'Unterhaltsleistungen', ex: '3.600', hint: 'Cộng các lần chuyển có chứng từ. Nên chuyển đều (ví dụ mỗi quý), không dồn một lần cuối năm.', help: 'Gửi nhiều người trong cùng một nhà thì chia đều cho từng người.', elster: 'Anlage Unterhalt – „Unterhaltsleistungen“.' },
-      { id: 'monate', req: 1, l: 'Số tháng được tính', de: 'Unterstützungszeitraum', unit: 'tháng', ex: '12', hint: 'Tính từ tháng của lần chuyển ĐẦU TIÊN tới tháng 12. Chuyển lần đầu vào tháng 10 → chỉ 3 tháng.', help: 'Tiền gửi không được tính lùi cho các tháng trước khi chuyển. Đây là lỗi phổ biến nhất.' },
+      { id: 'monate', req: 1, int: 1, min: 1, max: 12, maxMsg: 'Một năm chỉ có tối đa 12 tháng', minMsg: 'Ít nhất 1 tháng', l: 'Số tháng được tính', de: 'Unterstützungszeitraum', unit: 'tháng', ex: '12', hint: 'Tính từ tháng của lần chuyển ĐẦU TIÊN tới tháng 12. Chuyển lần đầu vào tháng 10 → chỉ 3 tháng.', help: 'Tiền gửi không được tính lùi cho các tháng trước khi chuyển. Đây là lỗi phổ biến nhất.' },
       { id: 'eigenEinkommen', l: 'Thu nhập riêng của người nhận', de: 'eigene Einkünfte und Bezüge', ex: '0', hint: 'Lương hưu, tiền cho thuê… tính ra €/năm. Phần trên 624 € (đã điều chỉnh theo nhóm nước) làm giảm mức được trừ.' },
       { t: 'select', num: 1, id: 'faktor', def: '0.5', l: 'Nhóm quốc gia', de: 'Ländergruppeneinteilung', opts: [['1', 'Nhóm 1 – 100%'], ['0.75', 'Nhóm 2 – 75%'], ['0.5', 'Nhóm 3 – 50% (mặc định – hãy tự kiểm tra nhóm của Việt Nam)'], ['0.25', 'Nhóm 4 – 25%']], hint: `Mức trần ${p.unterhaltMax} € được nhân với tỉ lệ của nước người nhận sống. Kiểm tra lại BMF-Schreiben „Ländergruppeneinteilung“.` },
     ];
@@ -105,7 +116,7 @@ import { STEPS, LSTB, LAENDER } from './fields.js';
     let has = false;
     const chk = (f, path, who) => {
       if (f.t === 'check' || f.t === 'select') return;
-      if (filled(get(path))) has = true;
+      if (filled(get(path))) { has = true; const bad = invalidMsg(f, get(path)); if (bad) missing.push({ label: `${f.l}${who ? ` – ${who}` : ''}: ${bad}`, path }); }
       else if (f.req || (f.pair && filled(get(path.replace(/[^.]+$/, f.pair))))) missing.push({ label: f.l + (who ? ` – ${who}` : ''), path });
     };
     if (st.id === 'start') { has = true; if (!S.agreed) missing.push({ label: 'Xác nhận lưu ý pháp lý (ô cuối trang)', path: 'agreed' }); }
@@ -132,22 +143,25 @@ import { STEPS, LSTB, LAENDER } from './fields.js';
       : req ? '<span class="req" title="Bắt buộc" aria-label="bắt buộc">*</span>' : '';
     const pairNote = f.pair ? `<span class="pairNote" data-req-for="${path}" ${req ? '' : 'hidden'}>bắt buộc vì bạn đã điền ${esc(f.pairL)}</span>` : '';
     const miss = req && markMissing && !filled(v);
+    const bad = invalidMsg(f, v);
+    const ranged = f.min != null || f.max != null || f.int;
     const more = f.help || f.ex || f.elster;
     const line = f.line ? `<span class="line">Dòng ${f.line}</span>` : '';
     let input;
     if (f.t === 'check') {
       input = `<label class="check"><input type="checkbox" id="${id}" data-path="${path}" ${v ? 'checked' : ''}><span>${esc(f.l)} <span class="de">${esc(f.de)}</span></span></label>`;
     } else if (f.t === 'text') {
-      input = `<label class="lab" for="${id}">${star}${esc(f.l)} <span class="de">${esc(f.de || '')}</span>${miss ? '<span class="missTag">Chưa điền</span>' : ''}</label>
+      input = `<label class="lab" for="${id}"><span class="lt">${star}${esc(f.l)}</span> <span class="de">${esc(f.de || '')}</span>${miss ? '<span class="missTag">Chưa điền</span>' : ''}</label>
         <div class="in"><input id="${id}" type="text" data-path="${path}" value="${esc(v)}" placeholder="${esc(f.ex || '')}"></div>`;
     } else if (f.t === 'select') {
       input = `<label class="lab" for="${id}">${esc(f.l)} <span class="de">${esc(f.de || '')}</span></label>
         <div class="in"><select id="${id}" data-path="${path}" ${f.num ? 'data-num="1"' : ''}>${f.opts.map(([k, t]) => `<option value="${k}" ${String(v === true ? 1 : v === false ? 0 : v ?? f.def) === String(k) ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></div>`;
     } else {
-      input = `<label class="lab" for="${id}">${star}${esc(f.l)} <span class="de">${esc(f.de || '')}</span>${line}${pairNote}${miss ? '<span class="missTag">Chưa điền</span>' : ''}</label>
-        <div class="in"><input id="${id}" type="text" inputmode="decimal" autocomplete="off" data-path="${path}" ${pairPath ? `data-pair="${pairPath}"` : ''} data-num="1" data-line="${f.line || ''}" ${f.plain ? 'data-plain="1"' : ''} value="${esc(f.plain ? (v ?? '') : show(v))}" placeholder="VD: ${esc(f.ex || '0')}">${f.unit === '' ? '' : `<span class="u">${esc(f.unit || '€')}</span>`}</div>${f.line ? peek(f.line, path) : ''}`;
+      input = `<label class="lab" for="${id}"><span class="lt">${star}${esc(f.l)}</span> <span class="de">${esc(f.de || '')}</span>${line}${pairNote}${miss ? '<span class="missTag">Chưa điền</span>' : ''}</label>
+        <div class="in"><input id="${id}" type="text" inputmode="decimal" autocomplete="off" data-path="${path}" ${pairPath ? `data-pair="${pairPath}"` : ''} data-num="1" data-line="${f.line || ''}" ${f.plain ? 'data-plain="1"' : ''} ${rangeAttrs(f)} value="${esc(f.plain ? (v ?? '') : show(v))}" placeholder="VD: ${esc(f.ex || '0')}">${f.unit === '' ? '' : `<span class="u">${esc(f.unit || '€')}</span>`}</div>${f.line ? peek(f.line, path) : ''}`;
     }
-    return `<div class="f${miss ? ' miss' : ''}">${input}
+    return `<div class="f${miss ? ' miss' : ''}${bad ? ' bad' : ''}">${input}
+      ${ranged ? `<p class="errMsg" role="alert" ${bad ? '' : 'hidden'}>${bad ? '⚠ ' + esc(bad) : ''}</p>` : ''}
       ${f.hint ? `<p class="hint"><b>Tìm ở đâu:</b> ${esc(f.hint)}</p>` : ''}
       ${more ? `<details class="more"><summary>Giải thích thêm & nơi điền trong ELSTER</summary>
         ${f.help ? `<p>${esc(f.help)}</p>` : ''}
@@ -377,6 +391,13 @@ import { STEPS, LSTB, LAENDER } from './fields.js';
     save();
     const fbox = el.closest('.f.miss');
     if (fbox && filled(v)) { fbox.classList.remove('miss'); fbox.querySelector('.missTag')?.remove(); }
+    if (el.dataset.vMin != null || el.dataset.vMax != null || el.dataset.vInt != null) {
+      const msg = invalidMsg(rangeOf(el), v);
+      const box = el.closest('.f');
+      box?.classList.toggle('bad', !!msg);
+      const em = box?.querySelector('.errMsg');
+      if (em) { em.hidden = !msg; em.textContent = msg ? '⚠ ' + msg : ''; }
+    }
     if (el.dataset.pair) {
       // Ngày & km đi theo cặp: ô kia chỉ bắt buộc khi ô này có số
       document.querySelectorAll(`[data-req-for="${el.dataset.pair}"]`).forEach((x) => { x.hidden = !filled(v); });

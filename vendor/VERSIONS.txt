@@ -1,0 +1,4 @@
+pdfjs-dist 5.7.284
+tesseract.js 7.0.0
+tesseract.js-core 7.0.0
+@tesseract.js-data/deu 1.0.0

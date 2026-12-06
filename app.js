@@ -1,5 +1,6 @@
 import { compute, YEARS, PARAMS } from './engine.js';
 import { STEPS, LSTB, LAENDER } from './fields.js';
+import { scanFile, scanSupported, SCAN_FIELDS } from './scan.js';
 
 {
   const $ = (s) => document.querySelector(s);
@@ -190,11 +191,111 @@ import { STEPS, LSTB, LAENDER } from './fields.js';
         <span>Tôi hiểu đây chỉ là <b>công cụ tham khảo</b>. Kết quả không phải tư vấn thuế và không thay thế Steuerberater hoặc Lohnsteuerhilfeverein.</span></label>`;
   }
 
+  // ---------- Đọc Lohnsteuerbescheinigung từ PDF / ảnh chụp ----------
+  const ONLINE = 'https://ctpham-muc.github.io/khai-thue-duc/';
+  const lstbLabel = (id) => LSTB.find(([n]) => 'z' + n.replace('a', '') === id) || [id.slice(1), ''];
+  function scanBox() {
+    const sc = ui.scan;
+    if (!scanSupported()) {
+      return `<div class="scan scanOff"><p><b>Đọc tự động từ PDF / ảnh chụp</b> chỉ có trong <a href="${ONLINE}" target="_blank" rel="noopener">bản online / ứng dụng cài trên điện thoại</a>. Ở file này, hãy nhập tay các số bên dưới.</p></div>`;
+    }
+    if (sc?.busy) {
+      return `<div class="scan" aria-busy="true"><p class="scanT">Đang đọc „${esc(sc.name)}“…</p>
+        <p id="scanMsg" class="scanMsg" role="status">${esc(sc.msg)}</p><div class="scanTrack"><i id="scanBar" style="width:${Math.round((sc.p || 0) * 100)}%"></i></div>
+        <p class="scanH">Mọi thứ được xử lý ngay trên máy của bạn – không gửi đi đâu.</p></div>`;
+    }
+    if (sc?.error) {
+      return `<div class="scan scanErr" role="alert"><p class="scanT">Không đọc được file</p><p>${esc(sc.error)}</p>
+        <div class="scanBtns"><button type="button" class="btn primary" data-scan-open="file">Chọn file khác</button><button type="button" class="btn" data-scan-open="cam">Chụp lại</button><button type="button" class="btn" id="scanClose">Nhập tay</button></div></div>`;
+    }
+    if (sc?.values) {
+      const who = sc.person;
+      const cur = S.persons[who] || {};
+      const hasCur = SCAN_FIELDS.some((id) => filled(cur[id]));
+      const yearWarn = sc.year && sc.year !== S.year
+        ? `<p class="scanWarn">⚠ Tờ giấy ghi năm <b>${sc.year}</b>, nhưng chương trình đang tính năm <b>${S.year}</b>.${PARAMS[sc.year] ? ` <button type="button" class="btn" id="scanYear" data-year="${sc.year}">Đổi sang năm ${sc.year}</button>` : ''}</p>` : '';
+      const rows = SCAN_FIELDS.map((id) => {
+        const [n, t] = lstbLabel(id);
+        const v = sc.values[id];
+        const on = sc.use[id];
+        const uns = v != null && sc.unsure?.includes(id);
+        return `<tr class="${v == null ? 'nf' : ''}${uns ? ' uns' : ''}"><td class="sl">${esc(n)}.</td><td class="st">${esc(t)}</td>
+          <td class="sv"><input type="text" inputmode="decimal" autocomplete="off" data-scan="${id}" value="${esc(show(v))}" placeholder="–" aria-label="Dòng ${esc(n)} – số đọc được">${uns ? '<span class="unsTag">⚠ không chắc – hãy kiểm tra</span>' : v == null ? '<span class="nfTag">không đọc được</span>' : ''}</td>
+          <td class="sc">${esc(show(cur[id]) || '–')}</td>
+          <td class="su"><input type="checkbox" data-scan-use="${id}" ${on ? 'checked' : ''} aria-label="Điền dòng ${esc(n)}"></td></tr>`;
+      }).join('');
+      return `<div class="scan scanRes" id="scanRes"><p class="scanT">Kết quả đọc „${esc(sc.name)}“${S.married ? ` – cho <b>${esc(pname(who))}</b>` : ''}</p>
+        ${sc.found ? `<p>Đọc được <b>${sc.found}</b>/${SCAN_FIELDS.length} dòng${sc.sheets > 1 ? ` từ <b>${sc.sheets} tờ</b> (đã cộng lại)` : ''}. <b>Hãy so từng số với tờ giấy</b> và sửa nếu sai – ${sc.mode === 'ocr' ? 'chữ trong ảnh chụp có thể bị đọc nhầm' : 'chương trình có thể xếp nhầm dòng'}. Chỉ những dòng được đánh dấu ✓ mới được điền.</p>`
+          : `<p class="scanWarn">⚠ Không tìm thấy số liệu nào của Lohnsteuerbescheinigung. Mẹo: chụp <b>thẳng</b>, <b>đủ sáng</b>, cả tờ nằm trong khung, không bị bóng hay chói; hoặc dùng file PDF từ chủ lao động / ELSTER.</p>`}
+        ${yearWarn}
+        <div class="scanTbl"><table><thead><tr><th>Dòng</th><th>Nội dung</th><th>Số đọc được (€)</th><th>Hiện có</th><th>Điền</th></tr></thead><tbody>${rows}</tbody></table></div>
+        ${hasCur && !S.sample ? `<fieldset class="scanMerge"><legend>Các ô đã có số:</legend>
+          <label class="check"><input type="radio" name="scanMerge" value="replace" ${sc.merge !== 'add' ? 'checked' : ''}><span>Thay bằng số mới</span></label>
+          <label class="check"><input type="radio" name="scanMerge" value="add" ${sc.merge === 'add' ? 'checked' : ''}><span>Cộng thêm vào số hiện có <small>(tờ của chủ lao động thứ hai trong năm)</small></span></label></fieldset>` : ''}
+        ${S.sample ? '<p class="scanH">Hồ sơ mẫu sẽ được thay bằng hồ sơ của bạn.</p>' : ''}
+        <div class="scanBtns"><button type="button" class="btn primary" id="scanApply">Điền vào các ô</button><button type="button" class="btn" data-scan-open="file">Đọc file khác</button><button type="button" class="btn" id="scanClose">Huỷ</button></div>
+        ${sc.text ? `<details class="more"><summary>Xem chữ chương trình đọc được</summary><pre class="scanTxt">${esc(sc.text.slice(0, 6000))}</pre></details>` : ''}</div>`;
+    }
+    return `<div class="scan"><p class="scanT">Tự điền từ Lohnsteuerbescheinigung</p>
+      <p>Chọn file <b>PDF</b> (từ chủ lao động, DATEV, ELSTER…) hoặc <b>chụp ảnh</b> tờ giấy – chương trình tự đọc các số ở dòng 3–27, bạn kiểm tra lại rồi điền.</p>
+      <div class="scanBtns"><button type="button" class="btn primary" data-scan-open="file"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5M12 17v-6M9 14l3 3 3-3"/></svg>Chọn file PDF / ảnh</button><button type="button" class="btn" data-scan-open="cam"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/></svg>Chụp ảnh bằng camera</button></div>
+      <p class="scanH">🔒 File được đọc ngay trên máy của bạn, không gửi đi đâu. Lần đầu đọc ảnh cần Internet để tải bộ nhận dạng chữ (khoảng 5 MB).</p></div>`;
+  }
+
+  const MAX_MB = 30;
+  async function runScan(file) {
+    if (!file) return;
+    const person = ui.person;
+    const name = file.name || 'ảnh chụp';
+    const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name || '');
+    if (!isPdf && !/^image\//.test(file.type) && !/\.(jpe?g|png|webp|heic|heif|gif|bmp|tiff?)$/i.test(name)) { ui.scan = { error: 'Chỉ đọc được file PDF hoặc ảnh (JPG, PNG…).', person }; return renderStep(); }
+    if (file.size > MAX_MB * 1024 * 1024) { ui.scan = { error: `File quá lớn (trên ${MAX_MB} MB).`, person }; return renderStep(); }
+    ui.scan = { busy: true, person, name, msg: 'Đang chuẩn bị…', p: 0 };
+    renderStep();
+    $('.scan')?.scrollIntoView({ block: 'nearest' });
+    try {
+      const r = await scanFile(file, (msg, p) => {
+        Object.assign(ui.scan, { msg, p: p || 0 });
+        const m = $('#scanMsg'), b = $('#scanBar');
+        if (m) m.textContent = msg;
+        if (b) b.style.width = Math.round((p || 0) * 100) + '%';
+      });
+      ui.scan = { ...r, person, name, merge: 'replace', use: Object.fromEntries(SCAN_FIELDS.map((id) => [id, r.values[id] != null])) };
+    } catch (e) {
+      console.warn(e);
+      const offline = !navigator.onLine || /load|fetch|import|network|failed/i.test(String(e?.message || e));
+      ui.scan = { person, error: /password/i.test(e?.name || '') ? 'File PDF này có mật khẩu. Hãy mở bằng ứng dụng PDF, lưu bản không mật khẩu rồi thử lại.'
+        : /image/i.test(String(e?.message)) ? 'Không mở được ảnh này (có thể là định dạng HEIC). Hãy chụp lại bằng nút camera hoặc chọn ảnh JPG/PNG.'
+        : offline ? 'Không tải được bộ đọc. Lần dùng đầu tiên cần kết nối Internet – sau đó chạy cả khi không có mạng.'
+        : 'File bị lỗi hoặc không đọc được. Hãy thử file khác, hoặc nhập tay.' };
+    }
+    if (ui.step === 'lohn') { renderStep(); $('.scan')?.scrollIntoView({ block: 'nearest' }); }
+  }
+  function applyScan() {
+    const sc = ui.scan;
+    if (!sc?.values) return;
+    if (S.sample) { const y = S.year; S = blank(); S.year = y; }
+    const who = S.persons[sc.person] ? sc.person : 'A';
+    let n = 0;
+    for (const id of SCAN_FIELDS) {
+      if (!sc.use[id]) continue;
+      const v = sc.values[id];
+      if (typeof v !== 'number' || Number.isNaN(v)) continue;
+      const old = S.persons[who][id];
+      S.persons[who][id] = sc.merge === 'add' && typeof old === 'number' ? Math.round((old + v) * 100) / 100 : v;
+      n++;
+    }
+    S.sample = false;
+    ui.scan = null; ui.person = who;
+    save(); renderStep();
+    toast(n ? `Đã điền ${n} ô. Hãy kiểm tra lại với tờ giấy.` : 'Không có ô nào được chọn để điền.', !n);
+  }
+
   function stepFields(st) {
     let html = '';
     if (st.person && st.fields) {
       html += personTabs();
-      const body = st.fields.map((f) => field(f, `persons.${ui.person}.${f.id}`)).join('');
+      const body = (st.id === 'lohn' ? scanBox() : '') + st.fields.map((f) => field(f, `persons.${ui.person}.${f.id}`)).join('');
       html += st.id === 'lohn'
         ? `<div class="lohn"><div>${body}</div><aside class="lstb" aria-label="Mẫu Lohnsteuerbescheinigung"><p class="lstbT">Ausdruck der elektronischen Lohnsteuerbescheinigung ${S.year}</p>${LSTB.map(([n, t]) => `<div class="lr" data-l="${n}"><span>${n}.</span><span>${esc(t)}</span><span class="lv">${esc(show(get(`persons.${ui.person}.z${n.replace('a', '')}`)) || '–')}</span></div>`).join('')}<p class="lstbN">Hình minh hoạ – ô đang nhập được tô sáng.</p></aside></div>`
         : body;
@@ -582,6 +683,31 @@ import { STEPS, LSTB, LAENDER } from './fields.js';
     navigator.getInstalledRelatedApps().then((apps) => { if (apps.length) { installedHere = true; renderInstall(); } }).catch(() => {});
   }
   renderInstall();
+  // Đọc Lohnsteuerbescheinigung: chọn file / chụp ảnh, sửa số trong bảng kiểm tra
+  for (const sel of ['#lstbFile', '#lstbCam']) {
+    $(sel)?.addEventListener('change', (e) => { const f = e.target.files?.[0]; e.target.value = ''; runScan(f); });
+  }
+  document.addEventListener('input', (e) => {
+    const t = e.target;
+    if (!ui.scan?.values) return;
+    if (t.dataset?.scan) {
+      const v = parseNum(t.value);
+      ui.scan.values[t.dataset.scan] = v === '' ? undefined : v;
+      ui.scan.use[t.dataset.scan] = v !== '';
+      const cb = document.querySelector(`[data-scan-use="${t.dataset.scan}"]`); if (cb) cb.checked = v !== '';
+    } else if (t.dataset?.scanUse) ui.scan.use[t.dataset.scanUse] = t.checked;
+    else if (t.name === 'scanMerge') ui.scan.merge = t.value;
+  });
+  document.addEventListener('change', (e) => { const t = e.target; if (t.dataset?.scan && ui.scan?.values) t.value = show(ui.scan.values[t.dataset.scan]); });
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-scan-open], #scanApply, #scanClose, #scanYear');
+    if (!b) return;
+    e.preventDefault();
+    if (b.dataset.scanOpen) $(b.dataset.scanOpen === 'cam' ? '#lstbCam' : '#lstbFile')?.click();
+    else if (b.id === 'scanApply') applyScan();
+    else if (b.id === 'scanClose') { ui.scan = null; renderStep(); }
+    else if (b.id === 'scanYear') { S.year = +b.dataset.year; save(); renderStep(); }
+  });
   // Mở lại file dữ liệu (.json) đã lưu
   $('#jsonFile')?.addEventListener('change', async (e) => {
     const file = e.target.files?.[0];

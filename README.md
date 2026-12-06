@@ -13,10 +13,19 @@ Dữ liệu chỉ lưu trong trình duyệt (localStorage), không gửi đi đ�
 ```bash
 python3 -m http.server 8000   # mở http://localhost:8000
 npm run build                 # tạo dist/khai-thue-duc.html (1 file, bấm đúp để mở)
-npm test                      # 64 test công thức (Node ≥ 20, không cần cài gói)
-npm run test:e2e              # 13 test giao diện trong trình duyệt (cần Playwright)
+npm test                      # 77 test công thức + đọc Lohnsteuerbescheinigung (Node ≥ 20, không cần cài gói)
+npm run test:e2e              # 32 test giao diện trong trình duyệt, gồm đọc PDF và ảnh chụp (cần Playwright)
 npm run test:all              # cả hai
 ```
+
+## Đọc Lohnsteuerbescheinigung từ PDF hoặc ảnh chụp
+Ở bước **Lương & thuế đã khấu trừ** có hai nút: **„Chọn file PDF / ảnh“** và **„Chụp ảnh bằng camera“**.
+- **PDF có chữ** (từ chủ lao động, DATEV, ELSTER…): đọc trực tiếp bằng pdf.js – nhanh và chính xác.
+- **Ảnh chụp / PDF scan**: nhận dạng chữ (OCR) bằng tesseract.js với bộ chữ tiếng Đức. Ảnh được tự làm thẳng (chụp nghiêng), san phẳng bóng tối, rồi đọc tới 3 lần với cách xử lý khác nhau và „bỏ phiếu“ từng số.
+- Chương trình nhận ra các dòng 3, 4, 5, 6, 15, 17, 22a, 23a, 25, 26, 27 (theo số dòng **và** từ khoá, chịu được lỗi OCR), bỏ qua các dòng dễ nhầm (7, 11–14, 18, 24…).
+- Số không chắc chắn (mất dấu phẩy, các lần đọc khác nhau, tỉ lệ so với lương bất thường) được **đánh dấu ⚠**. Người dùng xem bảng kiểm tra, sửa, chọn dòng rồi mới bấm „Điền vào các ô“. Có thể **cộng thêm** tờ của chủ lao động thứ hai.
+- **Không gửi dữ liệu đi đâu**: mọi xử lý chạy trong trình duyệt. Thư viện nằm trong `vendor/` (cập nhật bằng `vendor/update.sh`), chỉ tải khi dùng lần đầu (~9 MB) và được service worker lưu riêng để chạy offline.
+- File đơn `dist/khai-thue-duc.html` (mở bằng bấm đúp) không có tính năng này – sẽ hiện đường link tới bản online.
 
 ## Kiểm tra công thức / Formelprüfung (Stand 12/2026)
 | Thông số | Giá trị | Trạng thái |
@@ -33,6 +42,8 @@ npm run test:all              # cả hai
 | File | Nội dung |
 |---|---|
 | `engine.js` | Engine tính thuế thuần: §32a biểu thuế 2025/2026, Splitting, Werbungskosten, Vorsorge, Sonderausgaben, §33/§33a (Unterhalt + Opfergrenze), Kinderfreibetrag vs Kindergeld, §35a, Progressionsvorbehalt, Soli, KiSt |
+| `scan.js` | Đọc Lohnsteuerbescheinigung: phân tích chữ (hàm thuần, có test), đọc PDF (pdf.js), xử lý ảnh + OCR (tesseract.js) |
+| `vendor/` | pdf.js, tesseract.js, bộ chữ tiếng Đức (Apache-2.0) – xem `vendor/VERSIONS.txt` |
 | `fields.js` | Các bước và từng ô nhập: nhãn Việt + thuật ngữ Đức, "Tìm ở đâu", giải thích, ví dụ, nơi điền trong ELSTER |
 | `app.js` | Giao diện: điều hướng các bước, kết quả trực tiếp, bản đồ điền ELSTER |
 | `tests/` | Test với `node:test` |

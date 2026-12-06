@@ -272,6 +272,37 @@ footer{max-width:1400px;margin:0 auto;padding:0 max(4vw,16px,env(safe-area-inset
   .stepIc{width:50px;height:50px}
 }
 @media(prefers-reduced-motion:reduce){.track i,.lr,.progTrack i{transition:none}}
+/* Đọc Lohnsteuerbescheinigung từ PDF / ảnh */
+.scan{border:2px dashed light-dark(#e3c27a,#6b5a2a);background:var(--goldSoft);border-radius:16px;padding:16px 18px;margin:6px 0 22px;font-size:16px}
+.scan p{margin:0 0 10px}.scan .scanT{font-weight:800;font-size:18px;margin-bottom:6px}
+.scanBtns{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0 8px}.scanBtns .btn{flex:1 1 220px}
+.scanH{font-size:14px;color:var(--mute);margin:6px 0 0!important}
+.scanTrack{height:10px;border-radius:999px;background:light-dark(#efe3c4,#4a3f22);overflow:hidden;margin:6px 0 8px}
+.scanTrack i{display:block;height:100%;background:var(--gold);transition:width .3s}
+.scanMsg{font-variant-numeric:tabular-nums}
+.scanErr{border-color:var(--red);background:light-dark(#fff1f2,#3a1015)}
+.scanOff{border-style:solid;border-color:var(--line);background:var(--tint)}
+.scanRes{border-style:solid;background:var(--sheet);border-color:var(--gold)}
+.scanWarn{background:light-dark(#fff4e0,#3a2e18);border-radius:10px;padding:10px 12px}
+.scanWarn .btn{min-height:40px;padding:6px 14px;margin-left:6px;font-size:15px}
+.scanTbl{overflow-x:auto;margin:8px 0}
+.scanTbl table{width:100%;border-collapse:collapse;font-size:15px}
+.scanTbl th{text-align:left;font-size:13px;color:var(--mute);font-weight:600;padding:4px 6px;border-bottom:1px solid var(--line)}
+.scanTbl td{padding:5px 6px;border-bottom:1px solid var(--line);vertical-align:middle}
+.scanTbl .sl{font-weight:700;white-space:nowrap}.scanTbl .st{font-size:13px;line-height:1.3;color:var(--mute)}
+.scanTbl .sv input{width:8.5em;font:inherit;font-variant-numeric:tabular-nums;text-align:right;padding:6px 8px;border:1.5px solid var(--line);border-radius:8px;background:var(--sheet);color:var(--ink)}
+.scanTbl .sv input:focus{outline:2px solid var(--red);border-color:var(--red)}
+.scanTbl .sc{text-align:right;color:var(--mute);white-space:nowrap;font-variant-numeric:tabular-nums}
+.scanTbl .su{text-align:center}.scanTbl .su input{width:22px;height:22px;accent-color:var(--green)}
+.scanTbl tr.uns .sv input{border-color:var(--gold);background:var(--goldSoft)}
+.unsTag{display:block;color:light-dark(#8a5a00,#ffc94d);font-weight:700;font-size:12px}
+.nfTag{display:block;color:var(--mute);font-size:12px}
+.scanTbl tr.nf .sl,.scanTbl tr.nf .st{opacity:.55}
+.scanMerge{border:0;padding:0;margin:8px 0}.scanMerge legend{font-weight:700;padding:0;margin-bottom:4px}
+.scanMerge .check{margin:4px 0}.scanMerge small{color:var(--mute)}
+.scanTxt{white-space:pre-wrap;font-size:12px;max-height:260px;overflow:auto;background:var(--tint);padding:10px;border-radius:8px}
+@container (max-width:560px){.scanTbl .st,.scanTbl th:nth-child(2){display:none}.scanTbl .sv input{width:7.5em}.scanTbl .sc{font-size:13px}.scanTbl td,.scanTbl th{padding:5px 3px}}
+@media print{.scan{display:none!important}}
 </style>
 
 <header class="top">
@@ -289,6 +320,8 @@ footer{max-width:1400px;margin:0 auto;padding:0 max(4vw,16px,env(safe-area-inset
 </div>
 <div id="bar"></div>
 <input type="file" id="jsonFile" accept=".json,application/json" hidden>
+<input type="file" id="lstbFile" accept="application/pdf,.pdf,image/*" hidden>
+<input type="file" id="lstbCam" accept="image/*" capture="environment" hidden>
 <div id="toast" role="status" aria-live="polite"></div>
 <section class="gloss" id="viet-tat" aria-labelledby="gT"><div class="glossIn"><h2 id="gT">Chú thích từ viết tắt</h2><p class="lead2">Các chữ viết tắt và thuật ngữ tiếng Đức dùng trong phần mềm, phiếu lương và ELSTER.</p><div class="gGrid"><div class="gCol"><h3>Cơ quan, luật &amp; hệ thống</h3><dl><div><dt>BMF</dt><dd><i>Bundesministerium der Finanzen</i>Bộ Tài chính Liên bang Đức – ban hành hướng dẫn, biểu mẫu, bảng xếp nhóm quốc gia.</dd></div><div><dt>BZSt</dt><dd><i>Bundeszentralamt für Steuern</i>Cục Thuế Trung ương – cấp mã số thuế Steuer-ID.</dd></div><div><dt>ELSTER</dt><dd><i>Elektronische Steuererklärung</i>Cổng khai thuế điện tử chính thức của Sở thuế (elster.de), miễn phí.</dd></div><div><dt>EStG</dt><dd><i>Einkommensteuergesetz</i>Luật Thuế thu nhập. Ví dụ §32a EStG = Điều 32a của luật này.</dd></div><div><dt>SolzG</dt><dd><i>Solidaritätszuschlaggesetz</i>Luật Thuế đoàn kết.</dd></div><div><dt>StBerG</dt><dd><i>Steuerberatungsgesetz</i>Luật Tư vấn thuế – quy định ai được phép tư vấn thuế.</dd></div><div><dt>§</dt><dd><i>Paragraph</i>Điều (khoản) trong văn bản luật.</dd></div><div><dt>DBA</dt><dd><i>Doppelbesteuerungsabkommen</i>Hiệp định tránh đánh thuế hai lần (Đức – Việt Nam ký năm 1995).</dd></div><div><dt>e.V.</dt><dd><i>eingetragener Verein</i>Hội đã đăng ký. Tiền quyên góp chỉ được trừ thuế khi hội được công nhận là công ích (gemeinnützig) – chỉ có „e.V.“ thôi thì chưa đủ.</dd></div><div><dt>Steuer-ID</dt><dd><i>Steuerliche Identifikationsnummer</i>Mã số thuế cá nhân 11 chữ số, cố định suốt đời.</dd></div></dl></div><div class="gCol"><h3>Thuế</h3><dl><div><dt>ESt</dt><dd><i>Einkommensteuer</i>Thuế thu nhập cá nhân (tính trên cả năm).</dd></div><div><dt>LSt</dt><dd><i>Lohnsteuer</i>Thuế lương – phần thuế thu nhập chủ lao động trừ trước hằng tháng.</dd></div><div><dt>Soli</dt><dd><i>Solidaritätszuschlag</i>Thuế đoàn kết, 5,5% trên tiền thuế – đa số người lao động nay không còn phải đóng.</dd></div><div><dt>KiSt</dt><dd><i>Kirchensteuer</i>Thuế nhà thờ, 8–9% trên tiền thuế, chỉ với thành viên nhà thờ.</dd></div><div><dt>zvE</dt><dd><i>zu versteuerndes Einkommen</i>Thu nhập chịu thuế – con số cuối cùng dùng để tra biểu thuế.</dd></div><div><dt>GdE</dt><dd><i>Gesamtbetrag der Einkünfte</i>Tổng thu nhập sau chi phí nghề nghiệp, trước các khoản khấu trừ khác.</dd></div><div><dt>EÜR</dt><dd><i>Einnahmenüberschussrechnung</i>Bảng tính lãi bằng thu trừ chi của người kinh doanh nhỏ, tự do; nộp kèm Anlage EÜR.</dd></div><div><dt>VAT / MwSt</dt><dd><i>Mehrwertsteuer / Umsatzsteuer</i>Thuế giá trị gia tăng (19% hoặc 7%).</dd></div><div><dt>III / V</dt><dd><i>Steuerklasse III / V (Lohnsteuerklasse)</i>Cặp hạng thuế lương của vợ chồng chênh lệch thu nhập – thường phải nộp thêm khi quyết toán.</dd></div></dl></div><div class="gCol"><h3>Bảo hiểm &amp; phiếu lương</h3><dl><div><dt>AN</dt><dd><i>Arbeitnehmer</i>Người lao động – ví dụ „AN-Anteil“ = phần người lao động đóng.</dd></div><div><dt>AG</dt><dd><i>Arbeitgeber</i>Chủ lao động – „AG-Anteil“ = phần chủ đóng.</dd></div><div><dt>RV</dt><dd><i>Rentenversicherung</i>Bảo hiểm hưu trí.</dd></div><div><dt>KV</dt><dd><i>Krankenversicherung</i>Bảo hiểm y tế.</dd></div><div><dt>PKV / GKV</dt><dd><i>private / gesetzliche KV</i>Bảo hiểm y tế tư nhân / bảo hiểm y tế công (AOK, TK, Barmer…).</dd></div><div><dt>PV</dt><dd><i>Pflegeversicherung</i>Bảo hiểm chăm sóc (khi già yếu, tàn tật).</dd></div><div><dt>AV</dt><dd><i>Arbeitslosenversicherung</i>Bảo hiểm thất nghiệp. Lưu ý: „Anlage AV“ lại là mẫu khai hưu trí Riester (Altersvorsorge).</dd></div><div><dt>ALG I</dt><dd><i>Arbeitslosengeld I</i>Trợ cấp thất nghiệp từ bảo hiểm – miễn thuế nhưng làm tăng thuế suất.</dd></div><div><dt>LStB</dt><dd><i>Lohnsteuerbescheinigung</i>Giấy xác nhận lương và thuế cả năm do chủ lao động cấp.</dd></div></dl></div><div class="gCol"><h3>Các mẫu khai (Anlage) trong ELSTER</h3><dl><div><dt>ESt 1 A</dt><dd><i>Hauptvordruck</i>Mẫu chính: thông tin cá nhân, ngân hàng, hình thức khai.</dd></div><div><dt>Anlage N</dt><dd><i>nichtselbständige Arbeit</i>Thu nhập từ lương và chi phí nghề nghiệp (Werbungskosten).</dd></div><div><dt>Anlage G</dt><dd><i>Gewerbebetrieb</i>Thu nhập từ kinh doanh (tiệm nail, nhà hàng, Imbiss…).</dd></div><div><dt>Anlage S</dt><dd><i>selbständige Arbeit</i>Thu nhập từ nghề tự do (phiên dịch, giáo viên tự do…).</dd></div><div><dt>Anlage V</dt><dd><i>Vermietung und Verpachtung</i>Thu nhập cho thuê nhà ở Đức.</dd></div><div><dt>Anlage KAP</dt><dd><i>Kapitalerträge</i>Lãi tiết kiệm, cổ tức, ETF (quỹ chỉ số).</dd></div><div><dt>Anlage AUS</dt><dd><i>ausländische Einkünfte</i>Thu nhập ở nước ngoài, ví dụ tại Việt Nam.</dd></div><div><dt>Anlage Kind</dt><dd>Thông tin về con, chi phí gửi trẻ.</dd></div><div><dt>Anlage Unterhalt</dt><dd>Tiền chu cấp cho người thân, ví dụ cha mẹ ở Việt Nam.</dd></div></dl></div></div></div></section>
 <footer><a href="#viet-tat">Chú thích từ viết tắt ↑</a> · Công cụ tham khảo, không phải tư vấn thuế, không chịu trách nhiệm pháp lý. Nguồn: EStG, SolzG, BMF, elster.de. Thông số năm 2025 và 2026 – hãy đối chiếu với nguồn chính thức.</footer>

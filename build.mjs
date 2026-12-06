@@ -1,10 +1,10 @@
 // Tạo file HTML đơn lẻ (dist/khai-thue-duc.html) chạy được bằng cách bấm đúp,
 // và bản web cài được trên điện thoại (dist/web/ – PWA, chạy cả khi không có mạng).
-import { readFileSync, writeFileSync, mkdirSync, copyFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, copyFileSync, cpSync, readdirSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 
 const strip = (s) => s.replace(/^import .*?;\n/gm, '').replace(/^export /gm, '');
-const js = ['engine.js', 'fields.js', 'app.js'].map((f) => strip(readFileSync(f, 'utf8'))).join('\n');
+const js = ['engine.js', 'fields.js', 'scan.js', 'app.js'].map((f) => strip(readFileSync(f, 'utf8'))).join('\n');
 // Phông chữ Be Vietnam Pro (SIL OFL 1.1) được nhúng thẳng vào file → chạy offline vẫn đúng phông.
 const fontCss = readFileSync('fonts/fontface.css', 'utf8')
   .replace(/, url\(\.\/[^)]+\.woff\) format\('woff'\)/g, '')
@@ -23,6 +23,11 @@ console.log('dist/khai-thue-duc.html', (html.length / 1024).toFixed(0), 'KB');
 // PWA
 writeFileSync('dist/web/index.html', html);
 for (const f of ['manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png']) copyFileSync('pwa/' + f, 'dist/web/' + f);
+// Thư viện đọc PDF / nhận dạng chữ (tải khi cần, lưu riêng để không phải tải lại mỗi lần cập nhật)
+cpSync('vendor', 'dist/web/vendor', { recursive: true, filter: (f) => !/update\.sh$/.test(f) });
+const vh = createHash('sha256');
+const walk = (d) => readdirSync(d).sort().forEach((f) => { const p = d + '/' + f; if (statSync(p).isDirectory()) walk(p); else vh.update(p).update(readFileSync(p)); });
+walk('dist/web/vendor');
 const version = createHash('sha256').update(html).digest('hex').slice(0, 10);
-writeFileSync('dist/web/sw.js', readFileSync('pwa/sw.js', 'utf8').replace('__VERSION__', version));
+writeFileSync('dist/web/sw.js', readFileSync('pwa/sw.js', 'utf8').replace('__VERSION__', version).replace('__VENDOR__', vh.digest('hex').slice(0, 10)));
 console.log('dist/web/ (PWA, Version ' + version + ')');

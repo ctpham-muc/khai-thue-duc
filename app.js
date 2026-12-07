@@ -72,6 +72,24 @@ import { scanFile, scanSupported, SCAN_FIELDS } from './scan.js';
     o[ks[ks.length - 1]] = val;
   };
 
+  // Dữ liệu thực sự được tính: phần đã tích „Không có khoản nào“ bị bỏ qua (số vẫn được giữ lại để dùng lại khi bỏ tích)
+  const OPT_STEPS = STEPS.filter((st) => st.optional);
+  const naOn = (id) => !!S.na?.[id];
+  function eff(src = S) {
+    const na = src.na || {};
+    if (!OPT_STEPS.some((st) => na[st.id])) return src;
+    const E = { ...src, persons: { A: { ...src.persons?.A }, B: { ...src.persons?.B } }, misc: { ...src.misc } };
+    for (const st of OPT_STEPS) {
+      if (!na[st.id]) continue;
+      (st.fields || []).forEach((f) => { delete E.persons.A[f.id]; delete E.persons.B[f.id]; });
+      (st.shared || []).forEach((f) => { delete E.misc[f.id]; });
+      if (st.id === 'kinder') E.kids = [];
+      if (st.id === 'unterhalt') E.recips = [];
+    }
+    return E;
+  }
+  const calc = () => compute(eff());
+
   const pname = (id) => (S.persons[id]?.name || (id === 'A' ? 'Người 1' : 'Người 2'));
 
   // Trích đoạn Lohnsteuerbescheinigung: dòng trước – dòng đang nhập – dòng sau
@@ -112,6 +130,7 @@ import { scanFile, scanSupported, SCAN_FIELDS } from './scan.js';
   // ---------- Trạng thái từng bước: done / partial / empty ----------
   const filled = (v) => v !== '' && v != null && !(typeof v === 'number' && Number.isNaN(v));
   function statusOf(st) {
+    if (st.optional && naOn(st.id)) return { status: 'done', missing: [], has: false, off: true };
     const ids = S.married ? ['A', 'B'] : ['A'];
     const missing = [];
     let has = false;
@@ -342,7 +361,7 @@ import { scanFile, scanSupported, SCAN_FIELDS } from './scan.js';
   const plain = (h) => String(h).replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
   const stamp = (d = new Date()) => `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}.${d.getFullYear()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   const ymd = (d = new Date()) => `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
-  function summaryText(r = compute(S)) {
+  function summaryText(r = calc()) {
     const { pflicht, warn, map } = resultData(r);
     const W = 64;
     const row = (a, b) => { a = String(a); b = String(b); const dots = Math.max(2, W - a.length - b.length); return `${a} ${'.'.repeat(dots - 2)} ${b}`; };
@@ -364,7 +383,7 @@ import { scanFile, scanSupported, SCAN_FIELDS } from './scan.js';
       `Tình trạng: ${S.married ? 'Đã kết hôn – khai chung (Zusammenveranlagung)' : 'Độc thân / khai riêng'}`,
       `Bang: ${(LAENDER.find(([k]) => k === S.land) || ['', S.land])[1]}`,
       `Thành viên nhà thờ: ${(S.married ? ['A', 'B'] : ['A']).map((id) => `${S.married ? pname(id) + ': ' : ''}${S.church?.[id] ? 'có' : 'không'}`).join(', ')}`);
-    if (S.kids.length) out.push(`Số con: ${S.kids.length}`);
+    if (eff().kids.length) out.push(`Số con: ${eff().kids.length}`);
     out.push(head('Cách tính từng bước'));
     for (const st of r.steps) { out.push(row(st.label, fmt(st.value))); if (st.note) out.push(`   (${st.note})`); }
     out.push(row('Thuế thu nhập (Einkommensteuer)', fmt(r.tax.est)), row('Thuế đoàn kết (Soli)', eur2.format(r.tax.soli) + ' €'),
@@ -413,14 +432,15 @@ import { scanFile, scanSupported, SCAN_FIELDS } from './scan.js';
 
   // Dữ liệu dùng chung cho trang kết quả và file tóm tắt
   function resultData(r) {
-    const pflicht = (S.married && S.persons.B?.z3 > 0) || r.lohnersatz > 410 || (S.misc.gewerbe || 0) !== 0;
+    const E = eff();
+    const pflicht = (S.married && E.persons.B?.z3 > 0) || r.lohnersatz > 410 || (E.misc.gewerbe || 0) !== 0;
     const warn = [];
     for (const id of S.married ? ['A', 'B'] : ['A']) {
-      const x = S.persons[id] || {};
+      const x = E.persons[id] || {};
       if ((+x.tage || 0) + (+x.homeTage || 0) > 250) warn.push(`${esc(pname(id))}: tổng ngày đi làm + homeoffice hơn 250 ngày – Sở thuế có thể yêu cầu giải thích.`);
       if (!x.z3) warn.push(`${esc(pname(id))}: chưa nhập lương (dòng 3).`);
     }
-    if (S.recips.length && r.unterhalt.opferPct === 0) warn.push('Thu nhập ròng quá thấp so với Opfergrenze – tiền gửi về Việt Nam có thể không được trừ.');
+    if (E.recips.length && r.unterhalt.opferPct === 0) warn.push('Thu nhập ròng quá thấp so với Opfergrenze – tiền gửi về Việt Nam có thể không được trừ.');
     if (!S.agreed) warn.push('Bạn chưa xác nhận lưu ý pháp lý ở bước 1.');
 
     // ELSTER-Karte
@@ -432,11 +452,11 @@ import { scanFile, scanSupported, SCAN_FIELDS } from './scan.js';
       map.get(k).push([f.l + (who ? ` (${who})` : ''), f.de, f.unit && f.unit !== '€' ? `${eur2.format(v)} ${f.unit}` : f.t === 'check' ? 'có' : eur2.format(v) + ' €']);
     };
     for (const st of STEPS) {
-      for (const id of S.married ? ['A', 'B'] : ['A']) (st.fields || []).forEach((f) => push(f, S.persons[id]?.[f.id], S.married ? pname(id) : ''));
-      (st.shared || []).forEach((f) => push(f, S.misc[f.id]));
+      for (const id of S.married ? ['A', 'B'] : ['A']) (st.fields || []).forEach((f) => push(f, E.persons[id]?.[f.id], S.married ? pname(id) : ''));
+      (st.shared || []).forEach((f) => push(f, E.misc[f.id]));
     }
-    S.kids.forEach((k, i) => map.set(`Anlage Kind – ${k.name || 'con ' + (i + 1)}`, [['Năm sinh', 'Geburtsdatum', k.geburtsjahr || '–'], ['Kindergeld (tháng)', 'Kindergeld', k.monate || 12], ['Chi phí gửi trẻ', 'Kinderbetreuungskosten', eur2.format(k.betreuung || 0) + ' €']]));
-    S.recips.forEach((x, i) => map.set(`Anlage Unterhalt – ${x.name || 'người nhận ' + (i + 1)}`, [['Tiền đã gửi', 'Unterhaltsleistungen', eur2.format(x.betrag || 0) + ' €'], ['Số tháng', 'Zeitraum', x.monate || 12], ['Thu nhập riêng', 'eigene Einkünfte', eur2.format(x.eigenEinkommen || 0) + ' €'], ['Có thể được trừ', '', fmt(r.unterhalt.recipDetail[i]?.ded || 0)]]));
+    E.kids.forEach((k, i) => map.set(`Anlage Kind – ${k.name || 'con ' + (i + 1)}`, [['Năm sinh', 'Geburtsdatum', k.geburtsjahr || '–'], ['Kindergeld (tháng)', 'Kindergeld', k.monate || 12], ['Chi phí gửi trẻ', 'Kinderbetreuungskosten', eur2.format(k.betreuung || 0) + ' €']]));
+    E.recips.forEach((x, i) => map.set(`Anlage Unterhalt – ${x.name || 'người nhận ' + (i + 1)}`, [['Tiền đã gửi', 'Unterhaltsleistungen', eur2.format(x.betrag || 0) + ' €'], ['Số tháng', 'Zeitraum', x.monate || 12], ['Thu nhập riêng', 'eigene Einkünfte', eur2.format(x.eigenEinkommen || 0) + ' €'], ['Có thể được trừ', '', fmt(r.unterhalt.recipDetail[i]?.ded || 0)]]));
 
     return { pflicht, warn, map };
   }
@@ -510,10 +530,20 @@ import { scanFile, scanSupported, SCAN_FIELDS } from './scan.js';
     }).join('') + '<p class="navLegend"><span class="lgi"><span class="lg lgd">✓</span> đã xong</span><span class="lgi"><span class="lg lgp">!</span> còn thiếu</span><span class="lgi"><span class="lg lge"></span> chưa điền</span></p>';
   }
 
+  // Câu hỏi „Không có khoản nào ở phần này“: khi đã tích → hiện ở đầu bước, các ô bên dưới bị làm mờ và không được tính
+  function naBox(st, top) {
+    const on = naOn(st.id);
+    if (top !== on) return '';
+    const hasData = (() => { const x = S.na; S.na = { ...x, [st.id]: false }; const h = statusOf(st).has; S.na = x; return h; })();
+    const box = `<label class="check naL"><input type="checkbox" id="na-${st.id}" data-path="na.${st.id}" ${on ? 'checked' : ''}><span>Không, tôi không có khoản nào ở phần này</span></label>`;
+    if (on) return `<div class="naBox naTop"><p class="naQ">${esc(st.ask)}</p>${box}<p class="naH">${hasData ? '<b>Các số đã điền bên dưới được giữ lại nhưng KHÔNG được tính.</b> ' : ''}Muốn khai phần này, hãy bỏ dấu tích.</p></div>`;
+    return `<div class="naBox"><p class="naQ">${esc(st.ask)}</p>${box}<p class="naH">${hasData ? 'Nếu tích, các số đã điền ở trên sẽ được giữ lại nhưng không được tính.' : 'Nếu có, hãy điền vào các ô phía trên.'}</p></div>`;
+  }
+
   function renderStep() {
     const st = STEPS.find((x) => x.id === ui.step) || STEPS[0];
     const i = STEPS.indexOf(st);
-    const r = compute(S);
+    const r = calc();
     const stInfo = st.id !== 'ergebnis' ? statusOf(st) : null;
     markMissing = !!stInfo && (stInfo.status === 'partial' || ui.fromCheck === st.id);
     let body;
@@ -527,14 +557,14 @@ import { scanFile, scanSupported, SCAN_FIELDS } from './scan.js';
       <header class="stepH"><span class="stepIc">${icon(st.id)}</span><p class="kicker">Bước ${i + 1}/${STEPS.length} · ${esc(st.de)}</p><h2>${esc(st.title)}</h2>${st.intro ? `<p class="lead2">${esc(st.intro)}</p>` : ''}${docsBox(st)}</header>
       ${stInfo && stInfo.missing.length && st.id !== 'start' ? '<p class="reqNote"><span class="req">*</span> = cần để chương trình tính đúng (nhập 0 nếu không có)</p>' : ''}
       ${stInfo?.status === 'partial' ? `<p class="missBox">Còn thiếu <b>${stInfo.missing.length}</b> mục bắt buộc: ${stInfo.missing.map((m) => esc(m.label)).join(', ')}.</p>` : ''}
-      <form id="stepForm" novalidate>${body}
-      ${st.optional && !stInfo.has ? `<div class="naBox"><p class="naQ">${esc(st.ask)}</p><label class="check naL"><input type="checkbox" id="na-${st.id}" data-path="na.${st.id}" ${S.na?.[st.id] ? 'checked' : ''}><span>Không, tôi không có khoản nào ở phần này</span></label><p class="naH">Nếu có, hãy điền vào các ô phía trên.</p></div>` : ''}</form>
+      <form id="stepForm" novalidate>${st.optional ? naBox(st, true) : ''}${st.optional && naOn(st.id) ? `<fieldset class="naOff" disabled aria-label="Không được tính – đã chọn „Không có khoản nào“">${body}</fieldset>` : body}
+      ${st.optional ? naBox(st, false) : ''}</form>
       <div class="pager">${i > 0 ? `<a class="btn" href="#${STEPS[i - 1].id}">← ${esc(STEPS[i - 1].title)}</a>` : '<span></span>'}
         ${i < STEPS.length - 1 ? `<a class="btn primary" href="#${STEPS[i + 1].id}">Tiếp: ${esc(STEPS[i + 1].title)} →</a>` : `<button class="btn" id="reset">Xoá toàn bộ dữ liệu</button>`}</div>`;
     renderNav(r); renderSum(r);
   }
 
-  function renderSum(r = compute(S)) {
+  function renderSum(r = calc()) {
     const good = r.refund >= 0;
     const max = Math.max(r.tax.total, r.paid.total, 1);
     const w = (v) => `${Math.max(0, (v / max) * 100).toFixed(2)}%`;
@@ -603,8 +633,8 @@ import { scanFile, scanSupported, SCAN_FIELDS } from './scan.js';
       if (si.status === 'partial') mb.innerHTML = `Còn thiếu <b>${si.missing.length}</b> mục bắt buộc: ${si.missing.map((m) => esc(m.label)).join(', ')}.`;
       else mb.remove();
     }
-    if (STRUCTURAL.has(path) || path.startsWith('church')) renderStep();
-    else { const r = compute(S); renderSum(r); renderNav(r); }
+    if (STRUCTURAL.has(path) || path.startsWith('church') || path.startsWith('na.')) renderStep();
+    else { const r = calc(); renderSum(r); renderNav(r); }
     if (el.dataset.line) {
       const txt = show(v) || '–';
       const lv = document.querySelector(`.lr[data-l="${el.dataset.line}"] .lv`); if (lv) lv.textContent = txt;

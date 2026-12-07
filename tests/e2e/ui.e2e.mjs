@@ -295,6 +295,37 @@ describe('Oberfläche (E2E)', { skip: !chromium && 'Playwright nicht installiert
     await p.close();
   });
 
+  test('„Không có khoản nào“ bei ausgefüllten Feldern: Felder gesperrt, nicht berechnet, Werte bleiben erhalten', async () => {
+    const p = await open('#wk');
+    const before = await sumText(p);
+    assert.equal(await p.isDisabled('#f-persons-A-km'), false);
+    await p.check('#na-wk');
+    await p.waitForSelector('fieldset.naOff[disabled]');
+    assert.equal(await p.isDisabled('#f-persons-A-km'), true, 'Feld gesperrt');
+    assert.equal(await p.inputValue('#f-persons-A-km'), '18', 'Wert bleibt sichtbar');
+    assert.match(await p.textContent('.naTop'), /KHÔNG được tính/);
+    const off = await sumText(p);
+    assert.notEqual(off, before, 'Erstattung ändert sich, Werbungskosten nicht mehr berechnet');
+    assert.match(await p.getAttribute('#nav a[href="#wk"]', 'class'), /st-done/);
+    // ELSTER-Karte ohne Fahrtkosten
+    await p.goto(p.url().replace(/#.*/, '') + '#ergebnis');
+    await p.waitForSelector('#form h2');
+    const S = await p.evaluate(() => JSON.parse(localStorage.getItem('steuer-vn-v1')));
+    assert.equal(S.persons.A.km, 18, 'Wert gespeichert');
+    // Unterhalt ebenso: Liste gesperrt, Hinzufügen nicht möglich
+    await p.goto(p.url().replace(/#.*/, '') + '#unterhalt');
+    await p.check('#na-unterhalt');
+    assert.equal(await p.isDisabled('button[data-add="recips"]'), true);
+    await p.uncheck('#na-unterhalt');
+    // Häkchen entfernen → Werte zählen wieder
+    await p.goto(p.url().replace(/#.*/, '') + '#wk');
+    await p.uncheck('#na-wk');
+    assert.equal(await p.isDisabled('#f-persons-A-km'), false);
+    assert.equal(await sumText(p), before);
+    assert.deepEqual(p.errors, []);
+    await p.close();
+  });
+
   test('Ergebnis-Prüfung: listet Fehlendes, fragt optionale Schritte nach', async () => {
     const p = await open('#start');
     await p.click('#fresh');

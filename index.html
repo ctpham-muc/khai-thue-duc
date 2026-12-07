@@ -303,6 +303,20 @@ footer{max-width:1400px;margin:0 auto;padding:0 max(4vw,16px,env(safe-area-inset
 .scanTxt{white-space:pre-wrap;font-size:12px;max-height:260px;overflow:auto;background:var(--tint);padding:10px;border-radius:8px}
 @container (max-width:760px){.scanTbl .st,.scanTbl th:nth-child(2){display:none}}@container (max-width:560px){.scanTbl .sv input{width:7.5em}.scanTbl .sc{font-size:13px}.scanTbl td,.scanTbl th{padding:5px 3px}}
 @media print{.scan{display:none!important}}
+/* Camera trực tiếp */
+.cam{position:fixed;inset:0;z-index:30;background:rgba(10,8,6,.82);display:grid;place-items:center;padding:max(12px,env(safe-area-inset-top)) 12px max(12px,env(safe-area-inset-bottom))}
+.camIn{width:min(100%,760px);max-height:100%;display:flex;flex-direction:column;gap:10px;background:#1b1713;color:#fff;border-radius:18px;padding:12px;overflow:auto}
+.camView{position:relative;background:#000;border-radius:12px;overflow:hidden;min-height:200px;max-height:68vh;display:grid;place-items:center}
+.camView video{width:100%;max-height:68vh;object-fit:contain;display:block}
+.camFrame{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);height:92%;max-width:94%;aspect-ratio:210/297;border:3px dashed rgba(255,212,92,.9);border-radius:8px;pointer-events:none}
+.camMsg{position:absolute;inset:auto 12px 12px;margin:0;background:rgba(0,0,0,.72);padding:10px 12px;border-radius:10px;font-size:15px}
+.camMsg[hidden]{display:none}
+.camTip{margin:0;font-size:15px;opacity:.9}
+.camBtns{display:flex;gap:10px;flex-wrap:wrap}.camBtns .btn{flex:1 1 120px}.camBtns .camShot{flex:2 1 180px;font-size:19px}
+.camBtns .btn:not(.primary){background:transparent;color:#fff;border-color:rgba(255,255,255,.35)}
+.camBtns .btn[disabled]{opacity:.5;cursor:default}.camBtns [hidden]{display:none}
+.camAlt{background:none;border:0;color:#ffd45c;font:inherit;font-size:15px;text-decoration:underline;cursor:pointer;padding:6px;min-height:44px}
+@media print{.cam{display:none!important}}
 </style>
 
 <header class="top">

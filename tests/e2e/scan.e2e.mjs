@@ -6,6 +6,9 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { extname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 const ROOT = new URL('../../dist/web/', import.meta.url).pathname;
@@ -156,4 +159,52 @@ test('falsche Datei / Jahr abweichend / Einzeldatei ohne Server', async () => {
   await q.waitForSelector('.scanOff');
   assert.match(await q.textContent('.scanOff'), /bản online/);
   await q.close();
+});
+
+// Kamera im Browser (getUserMedia): simulierte Kamera zeigt die Bescheinigung
+let ffmpeg = true;
+try { execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' }); } catch { ffmpeg = false; }
+test('Kamera: Live-Bild, Auslösen, Werte erkannt', { skip: !ffmpeg && 'ffmpeg fehlt', timeout: 180000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cam-'));
+  writeFileSync(join(dir, 'sheet.png'), png);
+  execFileSync('ffmpeg', ['-loglevel', 'error', '-i', join(dir, 'sheet.png'), '-vf', 'scale=1920:-2,format=yuv420p', '-frames:v', '1', join(dir, 'sheet.y4m')]);
+  const b = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-video-capture=${join(dir, 'sheet.y4m')}`] });
+  try {
+    const ctx = await b.newContext();
+    await ctx.grantPermissions(['camera'], { origin: base });
+    const p = await open(ctx);
+    let chooser = false;
+    p.on('filechooser', () => { chooser = true; });
+    await p.click('[data-scan-open="cam"]');
+    await p.waitForSelector('.cam video');
+    await p.waitForSelector('#camShot:not([disabled])', { timeout: 15000 });
+    assert.equal(chooser, false, 'keine Dateiauswahl, sondern Kamera');
+    await p.click('#camShot');
+    await p.waitForSelector('.cam', { state: 'detached', timeout: 10000 });
+    await p.waitForSelector('#scanRes', { timeout: 170000 });
+    const t = await readTable(p);
+    assert.equal(t.z3, de(EXPECT.z3), JSON.stringify(t));
+    assert.equal(t.z4, de(EXPECT.z4), JSON.stringify(t));
+    assert.equal(await p.evaluate(() => !!document.querySelector('video')), false, 'Kamera wieder aus');
+    assert.deepEqual(p.errors, []);
+  } finally { await b.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('Kamera verweigert: Hinweis und Ausweg über die Kamera-App / Dateiauswahl', async () => {
+  const b = await chromium.launch({ args: ['--use-fake-device-for-media-stream'] });
+  try {
+    const ctx = await b.newContext();
+    const p = await open(ctx);
+    await p.evaluate(() => { navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException('denied', 'NotAllowedError')); });
+    await p.click('[data-scan-open="cam"]');
+    await p.waitForFunction(() => /Camera bị chặn/.test(document.querySelector('.camMsg')?.textContent || ''));
+    const [fc] = await Promise.all([p.waitForEvent('filechooser'), p.click('#camNative')]);
+    assert.ok(fc);
+    assert.equal(await p.locator('.cam').count(), 0);
+    // Escape schließt das Kamerafenster
+    await p.click('[data-scan-open="cam"]');
+    await p.waitForSelector('.cam');
+    await p.keyboard.press('Escape');
+    assert.equal(await p.locator('.cam').count(), 0);
+  } finally { await b.close(); }
 });

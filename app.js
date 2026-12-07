@@ -703,11 +703,85 @@ import { scanFile, scanSupported, SCAN_FIELDS } from './scan.js';
     const b = e.target.closest('[data-scan-open], #scanApply, #scanClose, #scanYear');
     if (!b) return;
     e.preventDefault();
-    if (b.dataset.scanOpen) $(b.dataset.scanOpen === 'cam' ? '#lstbCam' : '#lstbFile')?.click();
+    if (b.dataset.scanOpen === 'cam') openCamera();
+    else if (b.dataset.scanOpen) $('#lstbFile')?.click();
     else if (b.id === 'scanApply') applyScan();
     else if (b.id === 'scanClose') { ui.scan = null; renderStep(); }
     else if (b.id === 'scanYear') { S.year = +b.dataset.year; save(); renderStep(); }
   });
+  // Camera trực tiếp (getUserMedia): thuộc tính capture chỉ có tác dụng trên trình duyệt điện thoại –
+  // trên máy tính và trong trình duyệt của Zalo/Facebook nó chỉ mở hộp chọn file.
+  let cam = null;
+  const nativeCam = () => { closeCamera(); $('#lstbCam')?.click(); };
+  function closeCamera() {
+    if (!cam) return;
+    cam.stream?.getTracks().forEach((t) => t.stop());
+    cam.box.remove(); document.removeEventListener('keydown', cam.onKey);
+    cam.back?.focus?.(); cam = null;
+  }
+  async function openCamera() {
+    if (!navigator.mediaDevices?.getUserMedia || !window.isSecureContext) return nativeCam();
+    closeCamera();
+    const box = document.createElement('div');
+    box.className = 'cam'; box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-label', 'Chụp Lohnsteuerbescheinigung');
+    box.innerHTML = `<div class="camIn"><div class="camView"><video playsinline muted autoplay></video><div class="camFrame" aria-hidden="true"></div>
+      <p class="camMsg" role="status">Đang mở camera… Nếu trình duyệt hỏi, hãy bấm „Cho phép“.</p></div>
+      <p class="camTip">Đặt tờ giấy trên mặt bàn, chụp <b>thẳng từ trên xuống</b>, đủ sáng, cả tờ nằm trong khung.</p>
+      <div class="camBtns"><button type="button" class="btn" id="camCancel">Huỷ</button><button type="button" class="btn primary camShot" id="camShot" disabled>Chụp</button><button type="button" class="btn" id="camSwitch" hidden>Đổi camera</button></div>
+      <button type="button" class="camAlt" id="camNative">Dùng ứng dụng camera của máy / chọn ảnh có sẵn</button></div>`;
+    document.body.appendChild(box);
+    cam = { box, back: document.activeElement, facing: 'environment', onKey: (e) => { if (e.key === 'Escape') closeCamera(); } };
+    document.addEventListener('keydown', cam.onKey);
+    box.querySelector('#camCancel').focus();
+    await startStream();
+  }
+  async function startStream() {
+    const c = cam; if (!c) return;
+    c.stream?.getTracks().forEach((t) => t.stop());
+    const video = c.box.querySelector('video'), msg = c.box.querySelector('.camMsg'), shot = c.box.querySelector('#camShot');
+    shot.disabled = true; msg.hidden = false;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: c.facing }, width: { ideal: 3840 }, height: { ideal: 2160 } } });
+      if (cam !== c) { stream.getTracks().forEach((t) => t.stop()); return; }
+      c.stream = stream; video.srcObject = stream;
+      await video.play().catch(() => {});
+      msg.hidden = true; shot.disabled = false;
+      const n = (await navigator.mediaDevices.enumerateDevices().catch(() => [])).filter((d) => d.kind === 'videoinput').length;
+      c.box.querySelector('#camSwitch').hidden = n < 2;
+    } catch (e) {
+      if (cam !== c) return;
+      const name = e?.name || '';
+      if (name === 'NotFoundError' || name === 'OverconstrainedError') return nativeCam(); // máy không có camera → chọn ảnh
+      msg.innerHTML = name === 'NotAllowedError'
+        ? '<b>Camera bị chặn.</b> Hãy cho phép dùng camera (biểu tượng ổ khoá / camera cạnh địa chỉ trang), rồi thử lại – hoặc bấm nút dưới để dùng ứng dụng camera của máy.'
+        : 'Không mở được camera (có thể ứng dụng khác đang dùng). Hãy bấm nút dưới để dùng ứng dụng camera của máy hoặc chọn ảnh.';
+    }
+  }
+  async function takePhoto() {
+    const c = cam; if (!c?.stream) return;
+    const video = c.box.querySelector('video'), track = c.stream.getVideoTracks()[0];
+    c.box.querySelector('#camShot').disabled = true;
+    let blob = null;
+    // ImageCapture cho ảnh độ phân giải đầy đủ (Chrome/Android); nếu không có thì lấy khung hình từ video
+    try { if (window.ImageCapture && track) blob = await new ImageCapture(track).takePhoto(); } catch { blob = null; }
+    if (!blob && video.videoWidth) {
+      const cv = document.createElement('canvas'); cv.width = video.videoWidth; cv.height = video.videoHeight;
+      cv.getContext('2d').drawImage(video, 0, 0);
+      blob = await new Promise((ok) => cv.toBlob(ok, 'image/jpeg', 0.92));
+    }
+    closeCamera();
+    if (blob) runScan(new File([blob], 'anh-chup.jpg', { type: blob.type || 'image/jpeg' }));
+    else toast('Không chụp được ảnh – hãy thử lại.', true);
+  }
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('.cam button');
+    if (!b) { if (cam && e.target === cam.box) closeCamera(); return; }
+    if (b.id === 'camCancel') closeCamera();
+    else if (b.id === 'camShot') takePhoto();
+    else if (b.id === 'camNative') nativeCam();
+    else if (b.id === 'camSwitch' && cam) { cam.facing = cam.facing === 'environment' ? 'user' : 'environment'; startStream(); }
+  });
+
   // Mở lại file dữ liệu (.json) đã lưu
   $('#jsonFile')?.addEventListener('change', async (e) => {
     const file = e.target.files?.[0];

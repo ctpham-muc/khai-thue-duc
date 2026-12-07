@@ -14,13 +14,14 @@ Dữ liệu chỉ lưu trong trình duyệt (localStorage), không gửi đi đ�
 python3 -m http.server 8000   # mở http://localhost:8000
 npm run build                 # tạo dist/khai-thue-duc.html (1 file, bấm đúp để mở)
 npm test                      # 77 test công thức + đọc Lohnsteuerbescheinigung (Node ≥ 20, không cần cài gói)
-npm run test:e2e              # 32 test giao diện trong trình duyệt, gồm đọc PDF và ảnh chụp (cần Playwright)
+npm run test:e2e              # 34 test giao diện trong trình duyệt, gồm đọc PDF và ảnh chụp (cần Playwright)
 npm run test:all              # cả hai
 ```
 
 ## Đọc Lohnsteuerbescheinigung từ PDF hoặc ảnh chụp
 Ở bước **Lương & thuế đã khấu trừ** có hai nút: **„Chọn file PDF / ảnh“** và **„Chụp ảnh bằng camera“**.
 - **PDF có chữ** (từ chủ lao động, DATEV, ELSTER…): đọc trực tiếp bằng pdf.js – nhanh và chính xác.
+- **Nút „Chụp ảnh bằng camera“** mở camera trực tiếp trong trang (có khung ngắm, chọn camera trước/sau) – trên cả máy tính lẫn điện thoại. Nếu trình duyệt chặn camera (ví dụ trong Zalo/Facebook), có nút chuyển sang ứng dụng camera của máy hoặc chọn ảnh có sẵn.
 - **Ảnh chụp / PDF scan**: nhận dạng chữ (OCR) bằng tesseract.js với bộ chữ tiếng Đức. Ảnh được tự làm thẳng (chụp nghiêng), san phẳng bóng tối, rồi đọc tới 3 lần với cách xử lý khác nhau và „bỏ phiếu“ từng số.
 - Chương trình nhận ra các dòng 3, 4, 5, 6, 15, 17, 22a, 23a, 25, 26, 27 (theo số dòng **và** từ khoá, chịu được lỗi OCR), bỏ qua các dòng dễ nhầm (7, 11–14, 18, 24…).
 - Số không chắc chắn (mất dấu phẩy, các lần đọc khác nhau, tỉ lệ so với lương bất thường) được **đánh dấu ⚠**. Người dùng xem bảng kiểm tra, sửa, chọn dòng rồi mới bấm „Điền vào các ô“. Có thể **cộng thêm** tờ của chủ lao động thứ hai.
